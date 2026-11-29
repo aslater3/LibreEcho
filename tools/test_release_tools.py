@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1849,6 +1850,79 @@ class UserdataRegressionIntegrationTests(unittest.TestCase):
             text=True, capture_output=True, timeout=900,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class DonorDerivedArtifactGateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def artifact(self, name: str, data: bytes = b"clean release payload") -> Path:
+        path = self.root / name
+        path.write_bytes(data)
+        return path
+
+    def test_accepts_a_clean_artifact(self) -> None:
+        PREPARE_RELEASE.reject_donor_derived_artifacts(
+            [self.artifact("ota.tar")])
+
+    def test_refuses_a_signature_declared_by_the_target_rules(self) -> None:
+        path = self.artifact("boot.img", b"\x88\x16\x88\x58" + b"\0" * 60)
+        rules = SimpleNamespace(
+            BOOT_CHAIN_SIGNATURES=(("test boot header", b"\x88\x16\x88\x58"),))
+        # The same bytes pass when the target does not declare the signature.
+        PREPARE_RELEASE.reject_donor_derived_artifacts([path])
+        with self.assertRaises(SystemExit) as failure:
+            PREPARE_RELEASE.reject_donor_derived_artifacts([path], rules=rules)
+        self.assertIn("test boot header", str(failure.exception))
+
+    def test_refuses_findings_from_the_target_hook(self) -> None:
+        path = self.artifact("bundle.tar")
+        rules = SimpleNamespace(
+            check_artifacts=lambda artifacts: [f"{path}: refused by the target hook"])
+        with self.assertRaises(SystemExit) as failure:
+            PREPARE_RELEASE.reject_donor_derived_artifacts([path], rules=rules)
+        self.assertIn("refused by the target hook", str(failure.exception))
+
+    def test_rules_schema_constrains_the_generator_manifest(self) -> None:
+        payload = b"donor tail bytes"
+        path = self.artifact("payload.bin", payload)
+        manifest = self.root / "donor-artifacts.json"
+        manifest.write_text(json.dumps({
+            "schema": "example-donor-artifacts-v1",
+            "artifacts": [{
+                "name": "tee1-stage.bin",
+                "sha256": hashlib.sha256(payload).hexdigest(),
+            }],
+        }))
+        rules = SimpleNamespace(DONOR_MANIFEST_SCHEMA="example-donor-artifacts-v1")
+        with self.assertRaises(SystemExit) as failure:
+            PREPARE_RELEASE.reject_donor_derived_artifacts(
+                [path], manifest, rules=rules)
+        self.assertIn("matches donor artifact", str(failure.exception))
+        with self.assertRaises(SystemExit) as failure:
+            PREPARE_RELEASE.reject_donor_derived_artifacts(
+                [path], manifest, rules=SimpleNamespace(
+                    DONOR_MANIFEST_SCHEMA="another-target-v1"))
+        self.assertIn("malformed", str(failure.exception))
+
+    def test_component_gate_cli_calls_the_shared_scan(self) -> None:
+        path = self.artifact("boot.img", b"\x88\x16\x88\x58" + b"\0" * 60)
+        rules_path = self.root / "target-rules.py"
+        rules_path.write_text(
+            'BOOT_CHAIN_SIGNATURES = (("test boot header", b"\\x88\\x16\\x88\\x58"),)\n')
+        result = subprocess.run([
+            sys.executable, str(ROOT / "tools/check-release-components.py"),
+            "--artifacts", str(path), "--target-rules", str(rules_path),
+        ], text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("test boot header", result.stderr)
+        without_rules = subprocess.run([
+            sys.executable, str(ROOT / "tools/check-release-components.py"),
+            "--artifacts", str(path),
+        ], text=True, capture_output=True)
+        self.assertEqual(without_rules.returncode, 0, without_rules.stderr)
 
 
 if __name__ == "__main__":
