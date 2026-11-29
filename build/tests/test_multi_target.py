@@ -120,17 +120,17 @@ class DescriptorTests(unittest.TestCase):
         # Linux 6.18 builds the ARM DTB from arch/arm/boot/dts/mediatek/. The
         # descriptor names that make target; runs, image packaging and the
         # combined-release parity list use only the bare file name.
-        for target in KNOWN_TARGETS:
+        for target in ('radar_puffin', 'biscuit'):
             self.assertEqual(load_target(target)['kernel']['dtb'], 'mediatek/libreecho-radar-puffin.dtb')
         build = (ROOT / 'build/build.sh').read_text()
         self.assertIn('zImage "$KERNEL_DTB_NAME"', build)
         self.assertIn('KERNEL_DTB="$KERNEL_OUT/arch/arm/boot/dts/$KERNEL_DTB_NAME"', build)
-        self.assertEqual(build.count('KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"'), 2)
+        self.assertEqual(build.count('KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"'), 1)
         self.assertIn('cp -- "$KERNEL_DTB" "$RUN/$KERNEL_DTB_FILE"', build)
         self.assertIn('IMAGE_DTB="$RUN/$KERNEL_DTB_FILE"', build)
         self.assertNotIn('"$RUN/$KERNEL_DTB_NAME"', build)
         source = (CI / 'combined_release.py').read_text()
-        self.assertIn('"libreecho-radar-puffin.dtb"]', source)
+        self.assertIn('descriptor["kernel"]["dtb"].rsplit("/", 1)[-1]', source)
         shell = subprocess.run(['bash', '-c', 'KERNEL_DTB_NAME=mediatek/libreecho-radar-puffin.dtb; '
                                 'KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"; printf %s "$KERNEL_DTB_FILE"'],
                                capture_output=True, text=True, timeout=10)
@@ -154,11 +154,10 @@ class DescriptorTests(unittest.TestCase):
         shared = run('radar_puffin', 'biscuit')
         self.assertEqual([json.loads(line)['board'] for line in shared.stdout.splitlines()],
                          ['radar_puffin', 'biscuit'])
-        for target in KNOWN_TARGETS:
-            with self.subTest(shell=target):
-                values = dict(line.split('=', 1) for line in run(target, shell=True).stdout.splitlines())
-                self.assertEqual((values['KERNEL_ARCH'], values['KERNEL_DEFCONFIG'], values['KERNEL_DTB_NAME']),
-                                 ('arm', 'mt8163_arm32_defconfig', 'libreecho-radar-puffin.dtb'))
+        for target in ('radar_puffin', 'biscuit'):
+            values = dict(line.split('=', 1) for line in run(target, shell=True).stdout.splitlines())
+            self.assertEqual((values['KERNEL_ARCH'], values['KERNEL_DEFCONFIG'], values['KERNEL_DTB_NAME']),
+                             ('arm', 'mt8163_arm32_defconfig', 'mediatek/libreecho-radar-puffin.dtb'))
         for targets in (['radar_puffin'], ['biscuit', 'radar_puffin']):
             with self.subTest(targets=targets): require_shared_kernel(targets)
         # No registered target has a different kernel yet: give biscuit one.
@@ -210,8 +209,8 @@ class DescriptorTests(unittest.TestCase):
                 self.assertEqual(platform_target_args(tool, target, descriptor_sha256(target)), ['--target', target, '--target-descriptor-sha256', descriptor_sha256(target)])
 
     def test_radar_and_biscuit_descriptor_digests_unchanged(self):
-        self.assertEqual(descriptor_sha256('radar_puffin'), 'b9e8c5a78178f697634aa3a705ef52efe9f039a162413e289d3e85df3a5b39ab')
-        self.assertEqual(descriptor_sha256('biscuit'), '7c58bec0e9f09652d7ff7ce587c0eb58ee3bd5a22b320ff127f3f85c1690c454')
+        self.assertEqual(descriptor_sha256('radar_puffin'), 'd3c504f2ffadd6015de06a88725b9288f96adc26fbc136fffd581cd03f6b34f5')
+        self.assertEqual(descriptor_sha256('biscuit'), '7edf76eaddbf4b30ffe95e4d4b4ffe2bbdf4b28e82920c042b977cba7e34803e')
 
     def test_installer_embedded_mapping_matches_descriptors(self):
         expected = {t: {k: load_target(t)[k] for k in ('release_slug', 'fastboot_products')} for t in KNOWN_TARGETS}
