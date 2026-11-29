@@ -123,8 +123,8 @@ class DescriptorTests(unittest.TestCase):
         for target in ('radar_puffin', 'biscuit'):
             self.assertEqual(load_target(target)['kernel']['dtb'], 'mediatek/libreecho-radar-puffin.dtb')
         build = (ROOT / 'build/build.sh').read_text()
-        self.assertIn('zImage "$KERNEL_DTB_NAME"', build)
-        self.assertIn('KERNEL_DTB="$KERNEL_OUT/arch/arm/boot/dts/$KERNEL_DTB_NAME"', build)
+        self.assertIn('"$KERNEL_IMAGE_NAME" "$KERNEL_DTB_TARGET"', build)
+        self.assertIn('KERNEL_DTB="$KERNEL_OUT/$KERNEL_DTS_SUBDIR/$KERNEL_DTB_NAME"', build)
         self.assertEqual(build.count('KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"'), 1)
         self.assertIn('cp -- "$KERNEL_DTB" "$RUN/$KERNEL_DTB_FILE"', build)
         self.assertIn('IMAGE_DTB="$RUN/$KERNEL_DTB_FILE"', build)
