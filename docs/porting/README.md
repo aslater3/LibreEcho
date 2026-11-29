@@ -97,6 +97,46 @@ bass_makeup_db=2.50
 Code that has to behave differently per model reads these files. Never pick a
 target from a device serial prefix, a hostname or a guess from the hardware.
 
+## Product isolation: one product's code ships only in its own image
+
+`radar_puffin` and `biscuit` are nearly the same board, so they share one image
+layout and differ mostly in data. A new model will not be that close. From the
+third target on, every target is its own product, and this rule applies:
+
+1. **Code, scripts, data and firmware that only one product needs are built and
+   packaged only into that product's image.** Another product's image does not
+   contain them, not even behind a check. A runtime `if target_id = …` branch
+   in shared code is not isolation: the branch still ships to every product, and
+   a wrong check or a refactor around it changes the others.
+2. **Where per-product code goes:**
+   - **Kernel (LibreEcho-Linux).** The product's drivers are enabled only in its
+     defconfig, and its board lives in its own DTS. If a driver is shared with
+     another product, the new behaviour is switched on by a compatible string or
+     property that only the new product's DTS sets. Without it, the driver
+     behaves exactly as before.
+   - **Platform (LibreEcho-Platform).** Per-product scripts, services and
+     configuration live in the product's tools profile, or in a per-target
+     overlay that only its image build copies in. Shared init scripts call named
+     hook points that do nothing when the hook is absent. Per-product tables,
+     such as the boot-control partition layout and vendor-import specs, are
+     selected when the image is built.
+   - **UI (LibreEcho-UI).** Per-product daemon code lives in per-product source
+     files compiled only for that product (`TARGET=<target_id>`). Differences
+     that are only data go in the per-target profile files Platform renders,
+     such as `/etc/libreecho/audio-profile`, not in code. Examples are channel
+     counts, mixer names, gains and LED geometry.
+   - **Product (this repository).** Per-product build steps and inputs, such as
+     a cross toolchain or firmware inputs, run only when that product is among
+     the selected targets.
+3. **A change for one product leaves every other product's image
+   byte-identical, apart from build metadata.** Build metadata means versions,
+   source IDs and provenance records. Show this in the pull request. A change
+   meant to affect several products is a shared fix in its own pull request,
+   with hardware evidence on each product it changes.
+
+Existing runtime checks between `radar_puffin` and `biscuit` stay until that
+code is next changed. New code follows the rule.
+
 ## Step 1: choose the identifiers
 
 | Identifier | Rule | `biscuit` |
@@ -418,7 +458,7 @@ product issue for the exact build tested. Until then its descriptor stays at
 - [ ] Kernel: `test_targets.py`, `validate_targets.py` and `run_contract_tests.py` pass; CI builds the target's kernel lane.
 - [ ] Platform: `test_multi_target` and `test_recovery_image_tools` pass; the image verifier accepts the target's image, DTB and identity files.
 - [ ] Product: `validate-targets.py` prints the new target and digest; the maintained suites pass.
-- [ ] A combined build packages the new target next to the existing ones, and the existing targets' outputs are unchanged.
+- [ ] A combined build packages the new target next to the existing ones, and the existing targets' images are byte-identical apart from build metadata ([product isolation](#product-isolation-one-products-code-ships-only-in-its-own-image)).
 
 **Install**
 
