@@ -47,6 +47,7 @@ BASE_PACKAGES=(
   tar
   unzip
   wget
+  xxd
   xz-utils
   zip
   zstd
@@ -80,6 +81,7 @@ REQUIRED_COMMANDS=(
   tar
   unzip
   wget
+  xxd
   xz
   zip
   zstd
