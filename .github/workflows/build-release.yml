@@ -341,6 +341,7 @@ jobs:
             build.tests.test_publish_dev_pointer \
             build.tests.test_publish_v3_pointer \
             build.tests.test_target_manifest \
+            build.tests.test_target_descriptor_tools_profile \
             build.tests.test_ota_v3_release \
             build.tests.test_ota_v2_signing \
             build.tests.test_ota_v2_complete_gate \
@@ -359,6 +360,12 @@ jobs:
             tools.test_initial_installer_publication \
             tools.test_oneshot_host_preflight \
             tools.test_release_tools
+      - name: Run aarch64 toolchain contract suite
+        if: needs.resolve-and-preflight.outputs.kernel_arch == 'arm64'
+        env:
+          LIBREECHO_PLATFORM_SRC: ${{ github.workspace }}/platform-source
+          LIBREECHO_PLATFORM_SOURCE: ${{ github.workspace }}/platform-source
+        run: PYTHONDONTWRITEBYTECODE=1 python -B -m unittest -v build.tests.test_aarch64_toolchain
       - name: Validate tracked source syntax
         run: |
           set -euo pipefail
@@ -388,7 +395,7 @@ jobs:
             ${{ runner.temp }}/public-deps
             !${{ runner.temp }}/public-deps/neural
             !${{ runner.temp }}/public-deps/airplay-sysroot
-          key: libreecho-public-deps-v1-${{ runner.os }}-${{ hashFiles('build/inputs/public-inputs.json') }}
+          key: libreecho-public-deps-v1-${{ runner.os }}-${{ hashFiles('build/inputs/public-inputs.json') }}-${{ inputs.targets || 'radar_puffin' }}
       - name: Check out pinned Platform patch inventory
         if: steps.restore-deps.outputs.cache-hit != 'true'
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -400,16 +407,20 @@ jobs:
           persist-credentials: false
       - name: Fetch public input inventory
         if: steps.restore-deps.outputs.cache-hit != 'true'
+        env:
+          LIBREECHO_TARGETS: ${{ inputs.targets || 'radar_puffin' }}
         run: |
           set -euo pipefail
           # The inventory declares a Platform-owned patch transform, so the
           # whole-inventory fetch authenticates it from the Platform checkout
-          # pinned to the resolved platform_sha (never a mutable ref).
+          # pinned to the resolved platform_sha (never a mutable ref). Inputs
+          # tagged for a target are fetched only when that target is selected.
           platform_sendspin="$GITHUB_WORKSPACE/platform-source/tools/mt8163-arm32/sendspin"
           test -f "$platform_sendspin/SOURCE.lock"
           test -d "$platform_sendspin/patches"
           python3 build/ci/fetch-public-deps.py build/inputs/public-inputs.json \
             --allow-generated --output "$RUNNER_TEMP/public-deps" \
+            --targets "$LIBREECHO_TARGETS" \
             --source-lock "$platform_sendspin/SOURCE.lock" \
             --patch-dir "$platform_sendspin/patches"
       - name: Save fetched public inputs cache
@@ -420,7 +431,7 @@ jobs:
             ${{ runner.temp }}/public-deps
             !${{ runner.temp }}/public-deps/neural
             !${{ runner.temp }}/public-deps/airplay-sysroot
-          key: libreecho-public-deps-v1-${{ runner.os }}-${{ hashFiles('build/inputs/public-inputs.json') }}
+          key: libreecho-public-deps-v1-${{ runner.os }}-${{ hashFiles('build/inputs/public-inputs.json') }}-${{ inputs.targets || 'radar_puffin' }}
 
       # ARMHF compilers are staged here (not in build-image) so the neural
       # dependency cache key can bind the exact compiler bytes that produced
@@ -1177,6 +1188,8 @@ jobs:
           echo "host build tools staged: xxd + mksquashfs/unsquashfs + cpio"
 
       - name: Export Linux UAPI headers
+        env:
+          LIBREECHO_TARGETS: ${{ inputs.targets || 'radar_puffin' }}
         run: |
           set -euo pipefail
           # wpa_supplicant, connectivity helpers, adbd, and wireless-tools
@@ -1184,8 +1197,11 @@ jobs:
           # asm-generic/), not the raw kernel source. The private pipeline
           # used a pre-built kernel-uapi-6.1/include dependency; reproduce it
           # from the locked kernel source. headers_install is standalone and
-          # does not need a full kernel build.
-          make -C sources/linux O="$RUNNER_TEMP/kernel-uapi-out" ARCH=arm \
+          # does not need a full kernel build. The arch comes from the first
+          # selected target, so an ARM64 lane exports arm64 headers.
+          first_target="$(python3 -c 'import os; print((os.environ.get("LIBREECHO_TARGETS") or "radar_puffin").split(",")[0])')"
+          eval "$(python3 build/ci/validate-targets.py --targets "$first_target" --shell)"
+          make -C sources/linux O="$RUNNER_TEMP/kernel-uapi-out" ARCH="$KERNEL_ARCH" \
             headers_install INSTALL_HDR_PATH="$RUNNER_TEMP/kernel-uapi"
           for tree in linux asm asm-generic; do
             [[ -d "$RUNNER_TEMP/kernel-uapi/include/$tree" ]] || {
@@ -1317,6 +1333,10 @@ jobs:
             --targets "$TARGETS" --output "$RUNNER_TEMP/validated-dev-build" \
             --product "$PRODUCT_SHA" --platform "$PLATFORM_SHA" \
             --linux "$LINUX_SHA" --ui "$UI_SHA" --github-env "$GITHUB_ENV"
+
+      - name: Select the kernel cross toolchain
+        if: needs.resolve-and-preflight.outputs.kernel_arch == 'arm64'
+        run: echo "LIBREECHO_AARCH64_CROSS=$RUNNER_TEMP/aarch64-root/usr/bin/aarch64-linux-gnu-" >> "$GITHUB_ENV"
 
       - name: Build image and features
         env:
