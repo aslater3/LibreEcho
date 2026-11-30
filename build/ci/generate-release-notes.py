@@ -16,6 +16,13 @@ REPOSITORIES = {
 }
 VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 TAG = re.compile(r"^(?:radar-puffin|libreecho)-v([0-9]+\.[0-9]+\.[0-9]+)$")
+LINUX_REPOSITORY = "aslater3/LibreEcho-Linux"
+# The kernel line moves between product lines: 0.15 goes from 6.1 to 6.18.
+# Comparing the Linux head against the previous product release walks the whole
+# kernel history, tens of thousands of commits, so a transition release is
+# compared from the merged kernel head, pinned by SHA rather than a moving
+# branch. Add the next transition here when the kernel line moves again.
+LINUX_TRANSITION_BASES = {"0.15.0": "f50069fbd4e1a886737a5c816073f113905d3080"}
 
 
 def fail(message: str) -> None:
@@ -59,13 +66,33 @@ def latest_product_tag(current: str) -> str | None:
 
 
 def ref_exists(repo: str, ref: str) -> bool:
+    # A pinned comparison base is a raw SHA, which /git/ref does not accept.
+    endpoint = (
+        f"repos/{repo}/commits/{ref}"
+        if re.fullmatch(r"[0-9a-f]{40}", ref)
+        else f"repos/{repo}/git/ref/{ref}"
+    )
     result = subprocess.run(
-        ["gh", "api", f"repos/{repo}/git/ref/{ref}"],
+        ["gh", "api", endpoint],
         text=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
     return result.returncode == 0
+
+
+def comparison_base(name: str, repo: str, previous: str | None) -> str | None:
+    """Return the ref a component's ledger is compared from."""
+    if name == "Product":
+        return f"tags/radar-puffin-v{previous}" if previous else None
+    if repo == LINUX_REPOSITORY:
+        if not ref_exists(repo, LINUX_COMPARE_BASE):
+            fail(f"Linux comparison base is missing: {LINUX_COMPARE_BASE}")
+        return LINUX_COMPARE_BASE
+    release_ref = f"heads/release/{previous}" if previous else ""
+    if release_ref and ref_exists(repo, release_ref):
+        return release_ref
+    return "heads/main"
 
 
 def compare(repo: str, base: str | None, head: str) -> list[dict[str, str]]:
@@ -182,11 +209,7 @@ def main() -> int:
     bases: dict[str, str | None] = {}
     changes: dict[str, list[dict[str, str]]] = {}
     for name, repo in REPOSITORIES.items():
-        if name == "Product":
-            base = f"tags/radar-puffin-v{previous}" if previous else None
-        else:
-            release_ref = f"heads/release/{previous}" if previous else ""
-            base = release_ref if release_ref and ref_exists(repo, release_ref) else "heads/main"
+        base = comparison_base(name, repo, previous)
         bases[name] = base
         changes[name] = compare(repo, base, heads[name])
     if not args.output.is_file() or args.output.is_symlink():
