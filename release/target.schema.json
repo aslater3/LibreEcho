@@ -99,6 +99,15 @@
         },
         "dtb": {
           "const": "mediatek/libreecho-radar-puffin.dtb"
+        },
+        "required_config": {
+          "description": "Kernel Kconfig requirements specific to this target, as CONFIG symbol=value entries without the CONFIG_ prefix; build/build.sh asserts them after olddefconfig.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z0-9_]+=[ymn]$"
+          }
         }
       }
     },
@@ -122,6 +131,11 @@
             "radar_puffin@1",
             "biscuit@0"
           ]
+        },
+        "verification_contract": {
+          "description": "The PASS line the target's independent Platform image verifier prints. The arm32 targets that predate the field keep the legacy arm32 contract.",
+          "type": "string",
+          "pattern": "^[a-z0-9_]+_recovery_image_contract=PASS$"
         }
       }
     }

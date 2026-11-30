@@ -44,8 +44,8 @@ def _link_or_copy(source, destination):
 def assert_parity(runs):
     reference = next(iter(runs.values()))
     sources = (reference / "release-source-commits.txt").read_bytes()
-    # Userspace and feature payloads are shared by every target, including the
-    # ARM64 Lidar target, so they must still be byte-identical across the set.
+    # Userspace and feature payloads are shared by every target regardless of
+    # kernel arch, so they must still be byte-identical across the set.
     shared = [f"features/{f}.{s}" for f in ("airplay2", "assistant", "stt", "tts", "wakeword")
               for s in ("squashfs", "manifest.json")]
     for run in runs.values():
@@ -56,8 +56,8 @@ def assert_parity(runs):
             if (a.is_symlink() or b.is_symlink() or not a.is_file() or not b.is_file()
                     or hashlib.sha256(a.read_bytes()).digest() != hashlib.sha256(b.read_bytes()).digest()):
                 raise ValueError("combined release code parity mismatch or missing shared input: " + name)
-    # Kernel inputs only have to match within one kernel build. The MT8163
-    # targets share one build; Lidar compiles its own ARM64 kernel.
+    # Kernel inputs only have to match within one kernel build: the arm32
+    # targets share one build, while an arm64 target compiles its own kernel.
     groups = {}
     for target, run in runs.items():
         descriptor = load_target(target)

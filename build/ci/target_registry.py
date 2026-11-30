@@ -93,6 +93,19 @@ def accepted_targets():
     return tuple(target for target in KNOWN_TARGETS if hardware_accepted(target))
 
 
+LEGACY_VERIFICATION_CONTRACT = "arm32_recovery_image_contract=PASS"
+
+
+def verification_contract(target=DEFAULT):
+    """The PASS line the target's independent Platform image verifier prints.
+
+    A descriptor names it explicitly; the arm32 targets that predate the field
+    keep the arm32 contract they have always printed.
+    """
+    return load_target(target)["platform"].get(
+        "verification_contract", LEGACY_VERIFICATION_CONTRACT)
+
+
 def descriptor_sha256(target=DEFAULT):
     return hashlib.sha256(json.dumps(load_target(target), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 

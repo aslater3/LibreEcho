@@ -118,13 +118,13 @@ class PublicInputTests(unittest.TestCase):
             "schema": "libreecho-public-inputs-v1",
             "inputs": [
                 {"name": "shared", "redistribution": "cleared"},
-                {"name": "lidar-only", "redistribution": "cleared", "targets": ["lidar"]},
+                {"name": "mt8167-only", "redistribution": "cleared", "targets": ["mt8167"]},
                 {"name": "radar-only", "redistribution": "cleared", "targets": ["radar_puffin", "biscuit"]},
             ],
         }
         self.assertEqual(
-            [record["name"] for record in module.select_inputs(inventory, ["lidar"])["inputs"]],
-            ["shared", "lidar-only"],
+            [record["name"] for record in module.select_inputs(inventory, ["mt8167"])["inputs"]],
+            ["shared", "mt8167-only"],
         )
         self.assertEqual(
             [record["name"] for record in module.select_inputs(inventory, ["biscuit"])["inputs"]],
