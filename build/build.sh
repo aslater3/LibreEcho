@@ -36,12 +36,12 @@ chmod 0700 "$PRIVATE_ROOT"
 ln -sfn -- "$PIPELINE/package_feature_payload.sh" "$BUILD_ROOT/package_feature_payload.sh"
 export LIBREECHO_PIPELINE_ROOT="$BUILD_ROOT"
 IMAGE_PROFILE="${LIBREECHO_IMAGE_PROFILE:-development}"
+# --profile is parsed after this default, so the service profile is re-derived
+# once the effective image profile is known unless one was named explicitly.
+SERVICE_PROFILE_EXPLICIT=0
 if [[ -n "${LIBREECHO_SERVICE_PROFILE+x}" ]]; then
   SERVICE_PROFILE="$LIBREECHO_SERVICE_PROFILE"
-elif [[ "$IMAGE_PROFILE" == ota ]]; then
-  SERVICE_PROFILE=production
-else
-  SERVICE_PROFILE=diagnostic
+  SERVICE_PROFILE_EXPLICIT=1
 fi
 FEATURE_POLICY="${LIBREECHO_FEATURE_POLICY:-preserve}"
 UPDATE_CHANNEL="${LIBREECHO_UPDATE_CHANNEL:-dev}"
@@ -368,6 +368,7 @@ while (($#)); do
       shift
       (($#)) || { echo "ERROR: --service-profile requires a value" >&2; exit 1; }
       SERVICE_PROFILE=$1
+      SERVICE_PROFILE_EXPLICIT=1
       ;;
     --feature-policy)
       shift
@@ -387,6 +388,13 @@ while (($#)); do
   esac
   shift
 done
+if [[ "$SERVICE_PROFILE_EXPLICIT" != 1 ]]; then
+  if [[ "$IMAGE_PROFILE" == ota ]]; then
+    SERVICE_PROFILE=production
+  else
+    SERVICE_PROFILE=diagnostic
+  fi
+fi
 # Resolve the registry before cache restore/compilation. Scaffolding requires
 # identical kernel/DTB/feature inputs across the selected target set.
 TARGETS="${TARGETS:-$TARGET}"
