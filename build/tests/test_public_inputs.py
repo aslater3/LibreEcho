@@ -113,6 +113,27 @@ class PublicInputTests(unittest.TestCase):
             self.assertEqual(records[name]["kind"], "source-git")
             self.assertEqual(records[name]["redistribution"], "source-git-pinned")
 
+    def test_target_filter_keeps_untagged_inputs_and_drops_other_targets(self):
+        inventory = {
+            "schema": "libreecho-public-inputs-v1",
+            "inputs": [
+                {"name": "shared", "redistribution": "cleared"},
+                {"name": "lidar-only", "redistribution": "cleared", "targets": ["lidar"]},
+                {"name": "radar-only", "redistribution": "cleared", "targets": ["radar_puffin", "biscuit"]},
+            ],
+        }
+        self.assertEqual(
+            [record["name"] for record in module.select_inputs(inventory, ["lidar"])["inputs"]],
+            ["shared", "lidar-only"],
+        )
+        self.assertEqual(
+            [record["name"] for record in module.select_inputs(inventory, ["biscuit"])["inputs"]],
+            ["shared", "radar-only"],
+        )
+        self.assertEqual(module.select_inputs(inventory, None), inventory)
+        # The filter never mutates the inventory it was given.
+        self.assertEqual(len(inventory["inputs"]), 3)
+
     def test_source_git_records_require_a_pinned_commit(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "inputs.json"
