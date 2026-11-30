@@ -50,6 +50,7 @@ GZIP_MAGIC = b'\x1f\x8b\x08'
 XZ_MAGIC = b'\xfd7zXZ\x00'
 UI_MANIFEST = 'usr/local/share/libreecho/ui-manifest.txt'
 TARGET_FILE = 'etc/libreecho/target'
+RUN_MARKERS = ('manifest.json', 'provenance.txt', 'release-source-commits.txt')
 # ui-manifest.txt keys that name the UI source, not its content.
 UI_MANIFEST_SOURCE_KEYS = ('source_commit', 'source_diff_sha256', 'source_digest')
 # KBUILD_BUILD_TIMESTAMP as build.sh formats it ('%a %b %e %H:%M:%S UTC %Y').
@@ -233,7 +234,7 @@ def compare_zimage(a, b):
     suffix_a = [w for w in stub_words(a, (pa[1] + 3) & ~3, len(a)) if w]
     suffix_b = [w for w in stub_words(b, (pb[1] + 3) & ~3, len(b)) if w]
     prefix_a, prefix_b = stub_words(a, 0, pa[0]), stub_words(b, 0, pb[0])
-    if len(suffix_a) != len(suffix_b):
+    if len(suffix_a) != len(suffix_b) or a[pa[0] & ~3:pa[0]] != b[pb[0] & ~3:pb[0]]:
         return False, set(), 'zImage decompressor data differs'
     for wa, wb in zip(prefix_a + suffix_a, prefix_b + suffix_b):
         moved = wb - wa
@@ -396,6 +397,8 @@ def discover(root):
 
     for boot in sorted(root.rglob('boot.img')):  # build.sh run directories
         run = boot.parent
+        if not any((run / name).is_file() for name in RUN_MARKERS):
+            continue  # a loose copy, not a build.sh run
         data = boot.read_bytes()
         features = {}
         for manifest in sorted((run / 'features').glob('*.manifest.json')):
