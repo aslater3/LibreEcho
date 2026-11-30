@@ -81,6 +81,20 @@ RUN set -eu; \
 RUN /usr/local/bin/provision-host.sh --check \
  && rm -rf /var/lib/apt/lists/*
 
+# The Product gate suites import PyNaCl, which the hosted runner gets from the
+# "Install reviewed Product gate dependencies" step in build-release.yml. Stage
+# the same committed wheelhouse and install it the same way (offline and
+# hash-required) so no pip call in the image touches the network. The COPY
+# source is relative to the Product repo root, which is the build context.
+COPY build/inputs/reviewed/python-wheels /opt/libreecho/python-wheels
+RUN python3 -m pip install \
+      --disable-pip-version-check \
+      --no-index \
+      --find-links /opt/libreecho/python-wheels \
+      --require-hashes \
+      --requirement /opt/libreecho/python-wheels/requirements.txt \
+ && rm -rf /root/.cache/pip
+
 # What the image actually resolved, so a rebuild can be diffed against it
 # instead of trusted. Refreshing UBUNTU_SNAPSHOT is the only intended change.
 RUN mkdir -p /usr/local/share/libreecho \
