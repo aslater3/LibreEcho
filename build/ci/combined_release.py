@@ -10,7 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from target_registry import DEFAULT, asset_prefix, descriptor_sha256, parse_targets
+from target_registry import DEFAULT, asset_prefix, descriptor_sha256, load_target, parse_targets
 
 
 def read_kv(path):
@@ -44,9 +44,10 @@ def _link_or_copy(source, destination):
 def assert_parity(runs):
     reference = next(iter(runs.values()))
     sources = (reference / "release-source-commits.txt").read_bytes()
-    shared = ["zImage", "System.map", "kernel.config", "libreecho-radar-puffin.dtb"]
-    shared += [f"features/{f}.{s}" for f in ("airplay2", "assistant", "stt", "tts", "wakeword")
-               for s in ("squashfs", "manifest.json")]
+    # Userspace and feature payloads are shared by every target, including the
+    # ARM64 Lidar target, so they must still be byte-identical across the set.
+    shared = [f"features/{f}.{s}" for f in ("airplay2", "assistant", "stt", "tts", "wakeword")
+              for s in ("squashfs", "manifest.json")]
     for run in runs.values():
         if (run / "release-source-commits.txt").read_bytes() != sources:
             raise ValueError("combined release source sets differ")
@@ -55,6 +56,25 @@ def assert_parity(runs):
             if (a.is_symlink() or b.is_symlink() or not a.is_file() or not b.is_file()
                     or hashlib.sha256(a.read_bytes()).digest() != hashlib.sha256(b.read_bytes()).digest()):
                 raise ValueError("combined release code parity mismatch or missing shared input: " + name)
+    # Kernel inputs only have to match within one kernel build. The MT8163
+    # targets share one build; Lidar compiles its own ARM64 kernel.
+    groups = {}
+    for target, run in runs.items():
+        descriptor = load_target(target)
+        key = (descriptor["arch"], descriptor["kernel"]["defconfig"], descriptor["kernel"]["dtb"])
+        groups.setdefault(key, []).append((target, descriptor, run))
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        _, descriptor, reference_run = group[0]
+        image = "Image" if descriptor["arch"] == "arm64" else "zImage"
+        kernel_inputs = [image, "System.map", "kernel.config", descriptor["kernel"]["dtb"].rsplit("/", 1)[-1]]
+        for _, _, run in group[1:]:
+            for name in kernel_inputs:
+                a, b = reference_run / name, run / name
+                if (a.is_symlink() or b.is_symlink() or not a.is_file() or not b.is_file()
+                        or hashlib.sha256(a.read_bytes()).digest() != hashlib.sha256(b.read_bytes()).digest()):
+                    raise ValueError("combined release code parity mismatch or missing shared input: " + name)
 
 
 def prepare_if_combined(args, script):

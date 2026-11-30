@@ -20,7 +20,6 @@ set -euo pipefail
   exit 1
 }
 
-sums="$RELEASE_DIR/libreecho-${RELEASE_TAG}-SHA256SUMS"
 # The pre-mutation gate validates libreecho-${RELEASE_TAG}.ota.tar and the full
 # immutable asset set before this script can call gh.
 python3 "$(dirname "$0")/validate-stable-publisher.py" \
@@ -34,16 +33,33 @@ if [[ "${PUBLISH_DRY_RUN:-0}" == 1 ]]; then
 fi
 : "${GH_TOKEN:?set GH_TOKEN}"
 
-alias="$RELEASE_DIR/libreecho-radar-puffin-stable.ota.tar"
-[[ -f "$alias" && ! -L "$alias" ]] &&
-  cmp -s "$alias" "$RELEASE_DIR/libreecho-${RELEASE_TAG}.ota.tar" || {
-    echo "ERROR: stable OTA alias missing or differs from versioned bundle" >&2
-    exit 1
-  }
-grep -Eq '^[0-9a-f]{64}  libreecho-radar-puffin-stable\.ota\.tar$' "$sums" || {
-  echo "ERROR: stable OTA alias is missing from SHA256SUMS" >&2
+# One fixed-name OTA alias per target (Radar keeps the legacy
+# libreecho-radar-puffin-stable.ota.tar). The pre-mutation publisher gate has
+# already proved each alias is the target's versioned bundle; here only the
+# inventory membership is rechecked over the actual assembled set.
+mapfile -t ota_aliases < <(find "$RELEASE_DIR" -maxdepth 1 -type f -name 'libreecho-*-stable.ota.tar' -printf '%f\n' | sort)
+test "${#ota_aliases[@]}" -ge 1 || {
+  echo "ERROR: stable OTA alias missing" >&2
   exit 1
 }
+mapfile -t target_sums < <(find "$RELEASE_DIR" -maxdepth 1 -type f -name '*-SHA256SUMS' \
+  ! -name '*-TWRPINSTALL-SHA256SUMS' -printf '%f\n' | sort)
+test "${#target_sums[@]}" -ge 1 || {
+  echo "ERROR: stable release is missing its target checksum inventory" >&2
+  exit 1
+}
+for name in "${ota_aliases[@]}"; do
+  listed=0
+  for sums in "${target_sums[@]}"; do
+    if grep -Eq "^[0-9a-f]{64}  ${name//./\\.}\$" "$RELEASE_DIR/$sums"; then
+      listed=1
+    fi
+  done
+  test "$listed" = 1 || {
+    echo "ERROR: stable OTA alias is missing from SHA256SUMS: $name" >&2
+    exit 1
+  }
+done
 
 api="repos/${GITHUB_REPOSITORY}"
 verify_tag_ref() {
