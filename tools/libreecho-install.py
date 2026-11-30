@@ -2365,10 +2365,12 @@ def one_shot(
                                   "bundle_sha256": bundle_sha, "userdata_formatted": False,
                                   "device_serial": serial, "slots": slots})
         verify_fastboot_product(fastboot_bin, serial, target, target_override)
-        format_userdata_in_fastboot(fastboot_bin, serial, fastboot_timeout)
-        _write_state(state_path, {"phase": "AMONET_HANDOFF", "release": release_tag, "bundle_sha256": bundle_sha, "userdata_formatted": True})
+        # The geometry proof is read-only; run it first so a unit on the wrong
+        # chain is refused before its userdata is formatted.
         print("FASTBOOT STAGE: verifying boot payload partition geometry.", flush=True)
         _verify_fastboot_payload_geometry(fastboot_bin, serial)
+        format_userdata_in_fastboot(fastboot_bin, serial, fastboot_timeout)
+        _write_state(state_path, {"phase": "AMONET_HANDOFF", "release": release_tag, "bundle_sha256": bundle_sha, "userdata_formatted": True})
         _write_state(state_path, {"phase": "FASTBOOT_READY", "release": release_tag, "bundle_sha256": bundle_sha})
         for slot in selected:
             print(f"FASTBOOT STAGE: flashing verified boot payload to boot_{slot}.", flush=True)
@@ -2658,13 +2660,14 @@ def continue_one_shot(
             print(f"FASTBOOT STAGE: detected device {serial}; starting validated fastboot operations.", flush=True)
             _write_state(state_path, {**state, "device_serial": serial, "slots": slots})
             verify_fastboot_product(fastboot_bin, serial, saved_target, target)
+            # The geometry proof is read-only; run it before any userdata format.
+            print("FASTBOOT STAGE: verifying boot payload partition geometry.", flush=True)
+            _verify_fastboot_payload_geometry(fastboot_bin, serial)
             if not userdata_formatted:
                 if phase == "FASTBOOT_READY" and not repair_userdata:
                     raise InstallerError("FASTBOOT_READY lacks userdata-format evidence; explicit --repair-userdata is required")
                 format_userdata_in_fastboot(fastboot_bin, serial, fastboot_timeout)
             _write_state(state_path, {"phase": "AMONET_HANDOFF", "release": release, "bundle_sha256": state["bundle_sha256"], "userdata_formatted": True})
-            print("FASTBOOT STAGE: verifying boot payload partition geometry.", flush=True)
-            _verify_fastboot_payload_geometry(fastboot_bin, serial)
             _write_state(state_path, {"phase": "FASTBOOT_READY", "release": release, "bundle_sha256": state["bundle_sha256"]})
             for slot in selected:
                 print(f"FASTBOOT STAGE: flashing verified boot payload to boot_{slot}.", flush=True)
