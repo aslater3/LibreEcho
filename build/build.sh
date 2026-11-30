@@ -99,13 +99,35 @@ AIRPLAY_TINYALSA_ARCHIVE="$INPUTS/tinyalsa-e43025bbf702eb7dd8edd48c1eb50530c60f1
 # The shared mDNS discovery runtime is a boot-contained dependency, not a
 # feature payload: Home Assistant discovery must work without an AirPlay
 # installation.  The hosted pipeline builds it from the exact package lock and
-# independently verifies it; these inputs are the verified runtime root, its
-# manifest identity, and the corresponding-source/notice provenance record.
-MDNS_RUNTIME_ROOT="${LIBREECHO_MDNS_RUNTIME_ROOT:?ERROR: set the verified shared mDNS runtime root}"
-MDNS_RUNTIME_SOURCE_MAP="${LIBREECHO_MDNS_RUNTIME_SOURCE_MAP:?ERROR: set the verified shared mDNS runtime provenance record}"
-MDNS_RUNTIME_MANIFEST_SHA256="${LIBREECHO_MDNS_RUNTIME_MANIFEST_SHA256:?ERROR: set the verified shared mDNS runtime manifest identity}"
+# independently verifies it. When these roots are not supplied, build.sh builds
+# the runtime itself from the same lock through ci/build-mdns-runtime.sh.
+MDNS_RUNTIME_ROOT="${LIBREECHO_MDNS_RUNTIME_ROOT:-}"
+MDNS_RUNTIME_SOURCE_MAP="${LIBREECHO_MDNS_RUNTIME_SOURCE_MAP:-}"
+MDNS_RUNTIME_MANIFEST_SHA256="${LIBREECHO_MDNS_RUNTIME_MANIFEST_SHA256:-}"
+MDNS_PACKAGE_ARCHIVES="${LIBREECHO_MDNS_PACKAGE_ARCHIVES:-}"
 MDNS_RUNTIME_LOCK="$PIPELINE/inputs/mdns-packages.lock.json"
 MDNS_RUNTIME_SOURCE_OFFERS="$PIPELINE/inputs/mdns-source-offers.json"
+# Without a caller-supplied verified runtime, build one from the same package
+# lock the hosted pipeline uses. A partial caller set is refused: a runtime
+# root, its provenance record and its manifest identity only mean something as
+# one triple.
+if [[ -z "$MDNS_RUNTIME_ROOT" && -z "$MDNS_RUNTIME_SOURCE_MAP" && \
+      -z "$MDNS_RUNTIME_MANIFEST_SHA256" ]]; then
+  echo "=== building the shared mDNS discovery runtime ==="
+  LIBREECHO_TOOLING_SRC="$TOOLING_SRC/tools" \
+    LIBREECHO_MDNS_PACKAGE_ARCHIVES="$MDNS_PACKAGE_ARCHIVES" \
+    "$PIPELINE/ci/build-mdns-runtime.sh" "$BUILD_ROOT/mdns-runtime" \
+    | tee "$GENERATED_ROOT/mdns-runtime-build.log"
+  # outputs.env sets the three LIBREECHO_MDNS_* variables for this shell.
+  . "$BUILD_ROOT/mdns-runtime/outputs.env"
+  MDNS_RUNTIME_ROOT="$LIBREECHO_MDNS_RUNTIME_ROOT"
+  MDNS_RUNTIME_SOURCE_MAP="$LIBREECHO_MDNS_RUNTIME_SOURCE_MAP"
+  MDNS_RUNTIME_MANIFEST_SHA256="$LIBREECHO_MDNS_RUNTIME_MANIFEST_SHA256"
+elif [[ -z "$MDNS_RUNTIME_ROOT" || -z "$MDNS_RUNTIME_SOURCE_MAP" || \
+        -z "$MDNS_RUNTIME_MANIFEST_SHA256" ]]; then
+  echo "ERROR: set LIBREECHO_MDNS_RUNTIME_ROOT, LIBREECHO_MDNS_RUNTIME_SOURCE_MAP and LIBREECHO_MDNS_RUNTIME_MANIFEST_SHA256 together, or none to build the runtime" >&2
+  exit 1
+fi
 UI_SOURCE="${LIBREECHO_UI_SRC:?ERROR: set LIBREECHO_UI_SRC explicitly}"
 UI_CROSS="${LIBREECHO_UI_CROSS:-/usr/bin/arm-linux-gnueabihf-}"
 CORE_RUNTIME_SYSROOT="${LIBREECHO_CORE_RUNTIME_SYSROOT:?ERROR: set exact ARMHF glibc sysroot}"
