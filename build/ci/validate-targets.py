@@ -31,6 +31,8 @@ try:
             print('KERNEL_ARCH=' + {'arm32': 'arm', 'arm64': 'arm64'}[d['arch']])
             print('DTB_VERIFIER_ID=' + d['platform']['dtb_verifier'])
             print('TOOLS_PROFILE=' + d['platform']['tools_profile'])
+            print('KERNEL_REQUIRED_CONFIG=(' +
+                  ' '.join(d['kernel'].get('required_config', [])) + ')')
         else:
             print(json.dumps({'board': target, 'target_descriptor_sha256': digest}, sort_keys=True))
 except ValueError as exc:

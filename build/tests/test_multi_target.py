@@ -27,7 +27,7 @@ CI = ROOT / 'build/ci'
 sys.path.insert(0, str(CI))
 from target_registry import (KNOWN_TARGETS, accepted_targets, asset_prefix, contract_target, descriptor_sha256,
     hardware_accepted, load_target, parse_targets, platform_target_args, require_shared_kernel,
-    target_from_product, validate_descriptor)
+    target_from_product, validate_descriptor, verification_contract)
 import target_registry
 from ota_v2_product import ContractError, validate_control_tar, validate_plan, validate_inventory, validate_stable_publisher
 from release_route import route
@@ -165,6 +165,8 @@ class DescriptorTests(unittest.TestCase):
                 self.assertEqual((values['KERNEL_ARCH'], values['KERNEL_DEFCONFIG'], values['KERNEL_DTB_NAME']),
                                  ('arm', 'mt8163_arm32_defconfig', load_target(target)['kernel']['dtb']))
                 self.assertIn(values['KERNEL_DTB_NAME'], RADAR_DTB_MAKE_TARGETS)
+                # Kernel requirements a target adds live only in its descriptor.
+                self.assertEqual(values['KERNEL_REQUIRED_CONFIG'], '()')
         for targets in (['radar_puffin'], ['biscuit', 'radar_puffin']):
             with self.subTest(targets=targets): require_shared_kernel(targets)
         # No registered target has a different kernel yet: give biscuit one.
@@ -178,6 +180,16 @@ class DescriptorTests(unittest.TestCase):
             for text in ('radar_puffin', 'biscuit', 'arch', 'kernel.defconfig', 'kernel.dtb'):
                 self.assertIn(text, message)
             require_shared_kernel(['biscuit'])
+
+    def test_verification_contract_comes_from_the_descriptor(self):
+        for target in KNOWN_TARGETS:
+            self.assertEqual(verification_contract(target),
+                             target_registry.LEGACY_VERIFICATION_CONTRACT)
+        descriptor = load_target('radar_puffin')
+        descriptor['platform']['verification_contract'] = 'mt8167_recovery_image_contract=PASS'
+        with mock.patch.object(target_registry, 'load_target', return_value=descriptor):
+            self.assertEqual(verification_contract('radar_puffin'),
+                             'mt8167_recovery_image_contract=PASS')
 
     def test_bad_descriptor_fields_fail_closed(self):
         radar = load_target()

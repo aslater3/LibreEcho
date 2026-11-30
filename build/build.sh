@@ -420,8 +420,8 @@ case "$KERNEL_ARCH" in
 esac
 # KERNEL_DTB_NAME is the kernel make target relative to the kernel's DTS
 # directory, arch/$KERNEL_ARCH/boot/dts (Linux 6.18:
-# mediatek/libreecho-radar-puffin.dtb, mediatek/libreecho-lidar.dtb). Runs,
-# image packaging and combined-release parity use the bare file name.
+# mediatek/libreecho-radar-puffin.dtb). Runs, image packaging and
+# combined-release parity use the bare file name.
 KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"
 TOOLS_DIR="$TOOLING_SRC/tools/$TOOLS_PROFILE"
 NETWORK_TOOLS_BUILDER="$TOOLS_DIR/network-tools/build_wireless_tools.sh"
@@ -509,8 +509,8 @@ if [[ "$PUBLIC_RELEASE_MODE" == 1 ]]; then
   product_diffsha="$(source_state_sha256 "$PRODUCT_SRC")"
 fi
 if [[ "$KERNEL_ARCH" == arm ]]; then
-# The audio FPGA and its SPI driver are MT8163 hardware; MT8516/Lidar has its
-# own machine driver, required below.
+# The audio FPGA and its SPI driver are MT8163 hardware. A kernel family that
+# does not use them declares what it needs in its target descriptor.
 if [[ "$FEATURES_ENABLED" == 1 && "$SERVICE_PROFILE" == production ]]; then
   fpga_firmware="$KERNEL_SRC/firmware/i2s_to_spi_v34.bin"
   [[ -f "$fpga_firmware" && ! -L "$fpga_firmware" ]] || {
@@ -988,23 +988,6 @@ elif grep -qxF 'CONFIG_USB_MUSB_HDRC=y' "$KERNEL_OUT/.config"; then
     require_config IP_MULTICAST y
     require_config BLK_DEV_LOOP y
     require_config SQUASHFS_LZ4 y
-  else
-    # MT8167 has no MT8163 WMT/consys glue; its USB gadget is cdc-acm/cdc-ncm
-    # over the MTU3/MUSB HDRC block.  Lidar has no PMIC behind the PMIC
-    # wrapper (its DTS keeps pwrap disabled; the rails are the RT5739 and
-    # fixed regulators), so the wrapper driver is not required.
-    require_config USB_CONFIGFS_ACM y
-    require_config USB_CONFIGFS_NCM y
-    require_config REGULATOR_RT5739 y
-    require_config MT7668_SDIO y
-    require_config BT_MTKSDIO y
-    require_config AMZ_PRIVACY y
-    require_config LEDS_IS31FL32XX y
-    require_config FILE_LOCKING y
-    require_config INOTIFY_USER y
-    require_config IP_MULTICAST y
-    require_config BLK_DEV_LOOP y
-    require_config SQUASHFS_LZ4 y
   fi
 else
   require_config USB_CONFIGFS y
@@ -1110,11 +1093,13 @@ if [[ -f "$radar_machine_source" && -f "$radar_codec_header" &&
   require_source_marker "$radar_afe_source" \
     'AFE_I06_TO_O04' 'DL1 right AFE route'
 fi
-else
-  # MT8516/Lidar: the machine driver and its AFE live under mt8167 symbols.
-  require_config SND_SOC_MT8516 y
-  require_config SND_SOC_MT8516_AMAZON_LIDAR y
 fi
+
+# Kernel requirements that belong to one target come from its descriptor, so
+# the build selects a contract by target instead of inferring it from the arch.
+for requirement in "${KERNEL_REQUIRED_CONFIG[@]}"; do
+  require_config "${requirement%%=*}" "${requirement#*=}"
+done
 
 if grep -qxF 'CONFIG_USB_G_ANDROID=y' "$KERNEL_OUT/.config" &&
    grep -q '^CONFIG_USB_FUNCTIONFS=' "$KERNEL_OUT/.config"; then
@@ -2433,8 +2418,8 @@ echo "=== independent image verification ==="
 platform_args "$VERIFIER"
 connectivity_verifier_args=()
 if [[ "$KERNEL_ARCH" == arm ]]; then
-  # The MT8163 WMT/connectivity bundle has no MT8167 equivalent; Lidar Wi-Fi
-  # and Bluetooth are MT7668 over SDIO.
+  # The MT8163 WMT/connectivity bundle exists only in the arm32 kernel; an
+  # arm64 kernel uses its own Wi-Fi and Bluetooth stack.
   connectivity_verifier_args=(--expected-connectivity-bundle mt8163-v181-stock-v1)
 fi
 python3 -B "$VERIFIER" "${TARGET_TOOL_ARGS[@]}" \
