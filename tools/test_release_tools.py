@@ -3493,6 +3493,20 @@ class LidarDonorArtifactGateTests(unittest.TestCase):
                     PREPARE_RELEASE.reject_donor_derived_artifacts(
                         [path], rules=LIDAR_RULES)
 
+    def test_refuses_gbl_by_extension_magic_and_name(self) -> None:
+        for name, data in (
+            ("radio.gbl", b"whatever"),
+            ("blob.bin", bytes.fromhex("eb17a603") + b"\0" * 60),
+            ("xncp-fw.bin", b"renamed radio image"),
+        ):
+            with self.subTest(name=name):
+                path = self.artifact(name, data)
+                # Other targets' release scans are unchanged.
+                PREPARE_RELEASE.reject_donor_derived_artifacts([path])
+                with self.assertRaises(SystemExit):
+                    PREPARE_RELEASE.reject_donor_derived_artifacts(
+                        [path], rules=LIDAR_RULES)
+
     def test_refuses_a_digest_from_the_generator_manifest(self) -> None:
         payload = b"donor tail bytes"
         path = self.artifact("payload.bin", payload)
