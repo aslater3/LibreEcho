@@ -19,12 +19,17 @@ BASE_PACKAGES=(
   bc
   bison
   build-essential
+  # Not build inputs: the Platform shell and recovery tests run scripts under
+  # /bin/busybox and compile device trees, so a container that runs them needs
+  # both.
+  busybox-static
   bzip2
   ca-certificates
   cmake
   cpio
   curl
   diffutils
+  device-tree-compiler
   file
   flex
   gawk
