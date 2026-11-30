@@ -15,6 +15,8 @@ on:
       - 'build/tests/test_generate_release_notes.py'
       - 'tools/prepare-sbom.py'
       - 'tools/check-release-components.py'
+      - 'tools/radio_firmware.py'
+      - 'tools/test_radio_firmware.py'
       - 'tools/check-public-metadata.py'
       - 'tools/test_release_tools.py'
       - 'tools/libreecho-install.py'
@@ -50,6 +52,8 @@ on:
       - 'build/tests/test_generate_release_notes.py'
       - 'tools/prepare-sbom.py'
       - 'tools/check-release-components.py'
+      - 'tools/radio_firmware.py'
+      - 'tools/test_radio_firmware.py'
       - 'tools/check-public-metadata.py'
       - 'tools/test_release_tools.py'
       - 'tools/libreecho-install.py'
@@ -99,6 +103,8 @@ jobs:
             build/tests/test_generate_release_notes.py \
             tools/prepare-sbom.py \
             tools/check-release-components.py \
+            tools/radio_firmware.py \
+            tools/test_radio_firmware.py \
             tools/check-public-metadata.py \
             tools/test_release_tools.py \
             tools/libreecho-install.py \
@@ -110,6 +116,8 @@ jobs:
         run: python3 tools/check-public-metadata.py
       - name: Enforce full component and SBOM gate
         run: python -m unittest tools.test_release_tools
+      - name: Verify the radio firmware publication gate suite
+        run: python -B -m unittest tools.test_radio_firmware -v
       - name: Verify commercially unrestricted component gate
         run: |
           python3 tools/check-release-components.py \
