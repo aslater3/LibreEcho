@@ -48,6 +48,7 @@ BASE_PACKAGES=(
   python3
   rsync
   sed
+  squashfs-tools
   sudo
   tar
   unzip
@@ -79,11 +80,13 @@ REQUIRED_COMMANDS=(
   git
   libtoolize
   make
+  mksquashfs
   patch
   pkg-config
   python3
   rsync
   tar
+  unsquashfs
   unzip
   wget
   xxd
