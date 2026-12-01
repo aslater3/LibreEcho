@@ -1475,6 +1475,7 @@ ui_bundle_cache_key="$(component_cache_key ui-bundle \
   --file "opus-source=$OPUS_ARCHIVES_DIR/opus-1.4.tar.gz" \
   --file "opusfile-source=$OPUS_ARCHIVES_DIR/opusfile-0.12.tar.gz" \
   --value "cross_target=armhf" --value "musl_cc_target=armhf" \
+  --value "target=${LIBREECHO_TARGET:-radar_puffin}" \
   --value "core-toolchain=$CORE_TOOLCHAIN_KEY" --value "service_profile=$SERVICE_PROFILE")"
 UI_BUNDLE_STAGE="$RUN/ui-bundle-stage"
 rm -rf "$UI_BUNDLE_STAGE" "$RUN/components/ui-bundle"
