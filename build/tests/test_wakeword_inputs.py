@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 
 ROOT = Path(__file__).parents[2]
+CACHE = ROOT / "build/component-cache.py"
+BUILD_SCRIPT = ROOT / "build/build.sh"
 from importlib.util import module_from_spec, spec_from_file_location
 
 
@@ -101,6 +104,79 @@ class WakeWordInputTests(unittest.TestCase):
         for model in ("melspectrogram.onnx", "embedding_model.onnx",
                       "alexa_v0.1.onnx"):
             self.assertNotIn(model, build)
+
+
+class WakeTflmCacheKeyTests(unittest.TestCase):
+    """The wake-tflm cache key must follow model bytes and local TFLM state."""
+
+    def key(self, models: Path, tflm_state: str) -> str:
+        return subprocess.check_output(
+            ["python3", str(CACHE), "key", "--component", "wake-tflm",
+             "--value", "contract=micro-wake-word-tflm-v2",
+             "--value", f"tflm_state={tflm_state}",
+             "--tree", f"micro-wake-word-models={models}"],
+            text=True,
+        ).strip()
+
+    def seed_models(self, models: Path) -> None:
+        for name in ("alexa", "okay_nabu", "hey_jarvis", "hey_mycroft", "vad"):
+            (models / f"{name}.tflite").write_bytes(b"model-v1")
+            (models / f"{name}.json").write_text("{}")
+
+    def test_changed_model_bytes_cannot_reuse_prior_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            models = Path(temp) / "models"
+            models.mkdir()
+            self.seed_models(models)
+            stale_key = self.key(models, "clean")
+            cache_root = Path(temp) / "cache"
+            stage = Path(temp) / "stage"
+            stage.mkdir()
+            (stage / "prefix").mkdir()
+            (stage / "models").mkdir()
+            subprocess.check_call(
+                ["python3", str(CACHE), "store", "--cache-root",
+                 str(cache_root), "--component", "wake-tflm", "--key",
+                 stale_key, "--source", str(stage)],
+                stdout=subprocess.DEVNULL,
+            )
+            (models / "alexa.tflite").write_bytes(b"model-v2")
+            fresh_key = self.key(models, "clean")
+            self.assertNotEqual(stale_key, fresh_key)
+            restored = subprocess.run(
+                ["python3", str(CACHE), "restore", "--cache-root",
+                 str(cache_root), "--component", "wake-tflm", "--key",
+                 fresh_key, "--destination", str(Path(temp) / "out")],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(restored.returncode, 3)
+            self.assertFalse((Path(temp) / "out").exists())
+
+    def test_unchanged_model_tree_retains_reuse(self) -> None:
+        with tempfile.TemporaryDirectory() as left, \
+                tempfile.TemporaryDirectory() as right:
+            first, second = Path(left) / "models", Path(right) / "models"
+            first.mkdir()
+            second.mkdir()
+            self.seed_models(first)
+            self.seed_models(second)
+            self.assertEqual(self.key(first, "clean"),
+                             self.key(second, "clean"))
+
+    def test_local_tflm_override_state_moves_the_key(self) -> None:
+        build = BUILD_SCRIPT.read_text()
+        self.assertIn(
+            'wake_tflm_state="$(source_state_sha256 "$WAKE_TFLM_SOURCE")"',
+            build)
+        self.assertIn('--value "tflm_state=$wake_tflm_state"', build)
+        self.assertIn(
+            '--tree "micro-wake-word-models=$WAKE_TFLM_MODELS_ROOT"', build)
+        with tempfile.TemporaryDirectory() as temp:
+            models = Path(temp) / "models"
+            models.mkdir()
+            self.seed_models(models)
+            self.assertNotEqual(self.key(models, "clean"),
+                                self.key(models, "dirty"))
 
 
 if __name__ == "__main__":

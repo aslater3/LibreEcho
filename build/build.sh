@@ -1741,11 +1741,16 @@ if [[ "$WAKEWORD_ENABLED" == 1 ]]; then
     exit 1
   }
   wake_tflm_commit="$(git -C "$WAKE_TFLM_SOURCE" rev-parse HEAD)"
+  # The pinned commit misses a local TFLM override, and the models themselves
+  # are inputs to the packaged payload; both must move the cache identity.
+  wake_tflm_state="$(source_state_sha256 "$WAKE_TFLM_SOURCE")"
   wake_tflm_cache_key="$(component_cache_key wake-tflm \
-    --value "contract=micro-wake-word-tflm-v1" \
+    --value "contract=micro-wake-word-tflm-v2" \
     --value "tflm_commit=$wake_tflm_commit" \
+    --value "tflm_state=$wake_tflm_state" \
     --value "jobs=$JOBS" --value "ui_toolchain=$UI_TOOLCHAIN_KEY" \
     --tree "platform-wakeword=$TOOLS_DIR/wakeword" \
+    --tree "micro-wake-word-models=$WAKE_TFLM_MODELS_ROOT" \
     --tree "flatbuffers-source=$WAKE_TFLM_FLATBUFFERS_SOURCE" \
     --tree "kissfft-source=$WAKE_TFLM_KISSFFT_SOURCE" \
     --tree "eyalroz-printf-source=$WAKE_TFLM_PRINTF_SOURCE" \
