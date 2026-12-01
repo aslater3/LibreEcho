@@ -12,15 +12,91 @@ where your model stands. Being able to unlock a model is only the start.
 
 ## Scope: which models this guide covers
 
-Today every target is an **MT8163, ARM32** board. The Product target schema
-pins `soc: mt8163`, `arch: arm32`, one kernel defconfig and one tools profile,
-so this guide covers models on the same chip: the Echo Plus 1st Gen (`sonar`),
-Echo Spot 1st Gen (`rook`), Echo Show 5 1st Gen (`checkers`) and similar.
+The shipping targets, `radar_puffin` and `biscuit`, are **MT8163, ARM32**
+boards in one build family. A model on the same chip joins that family: the
+Echo Plus 1st Gen (`sonar`), Echo Spot 1st Gen (`rook`), Echo Show 5 1st Gen
+(`checkers`) and similar.
 
-A model on another SoC (MT8516 for the Echo Dot 3rd Gen, Echo 3rd Gen, Echo
-Plus 2nd Gen, Echo Studio) needs a kernel platform port, a new tools profile and
-a schema change before any of the steps below apply. Open a product issue to
-plan that first.
+A model on another SoC needs a kernel platform port, a new tools profile and a
+new **build family** before the steps below apply. MT8516 models include the
+Echo Dot 3rd Gen, Echo 3rd Gen, Echo Plus 2nd Gen and Echo Studio. The Echo Plus
+2nd Gen (`lidar`, MT8167, ARM64 kernel with ARM32 userspace) is the first such
+port; aslater3/LibreEcho#394 tracks it.
+
+## Adding a new model: the process
+
+Several models are in the pipeline. Every new model follows the same path. The
+rules below apply from the third target on, and they win over anything later in
+this guide that assumes MT8163.
+
+**1. Open a product issue first.** Name the model, codename, SoC and
+architecture. Record the hardware facts sheet below, how the unit is unlocked
+and how it is recovered. All the PRs for the model link this issue.
+
+**2. Choose its build family.** A build family is a set of targets that share
+one kernel build, one toolchain and one CI pipeline. The families are listed in
+`release/build-families.json`, and each target descriptor names its family in
+`build_family`.
+- **Same SoC and architecture as an existing family:** the model joins that
+  family. Its kernel is the family's kernel with its own DTS. It builds and
+  publishes with the family.
+- **Anything else:** the model starts a new family. The family gets its own
+  kernel defconfig, Platform tools profile, cross toolchain, CI leg, caches and
+  per-family release assets. It never shares a CI job with another family. A
+  failure in a new family never blocks or changes another family's build or
+  publishing. The design is in
+  [docs/release/per-family-builds.md](../release/per-family-builds.md).
+
+**3. Keep products isolated.** Follow the
+[product isolation](#product-isolation-one-products-code-ships-only-in-its-own-image)
+rule below. Code, scripts, data and firmware that only the new model needs are
+built only into its own image. Each PR body carries a `Targets:` line naming the
+products it may change. CI checks that every other product's image stays
+byte-identical, apart from build metadata, using `build/ci/compare-target-images.py`.
+
+**4. Ship no Amazon code or binaries.** LibreEcho does not host, link or
+redistribute Amazon firmware.
+- **Boot images:** a generated boot header and only our own source-built DTB.
+  Never the stock DTB collection or a stock boot header.
+- **Stock firmware a feature needs** (Wi-Fi, Bluetooth, radio): copy it from the
+  owner's own unit at install or boot time, the way `libreecho-vendor-import`
+  does for MT8163.
+- **Boot-chain stages built from stock bootloaders** (for example Kaeru or
+  Koboreru): build them on the owner's machine, from the owner's own backup.
+  Never distribute them.
+- **A stock component the unit does not carry:** the owner supplies it
+  themselves. The installer checks it against a pinned SHA-256. Our docs never
+  say where to get it.
+- **Audio tuning:** fit our own coefficients from measurements, as we did for
+  radar. Never copy them from Amazon firmware.
+
+**5. Stay experimental until accepted.** The descriptor starts at
+`"hardware_accepted": false`. While it is false, no installer offers the model
+by default; the CLI needs `--accept-unaccepted-target`. Its family publishes no
+dev or stable release. Owners test it from signed sandbox build artifacts
+only.
+
+**6. Open the pull requests in order.** See [Step 6](#step-6-open-the-pull-requests).
+- Shared fixes found during the port go in their own small PRs, each with
+  hardware evidence on every product they change.
+- The new model's PRs follow the shared fixes and must leave the other products
+  byte-identical.
+- PRs target the open feature release branch (`release/X.Y.0`), never `main`.
+
+**7. Pass hardware acceptance.** Work through the [acceptance
+checklist](#acceptance-checklist) on the exact build. Then repeat the install
+from stock to running image on **a second unit owned by someone else**,
+following the model's install guide and recording the evidence on the product
+issue. The maintainer then flips `hardware_accepted` to `true` in a small
+follow-up PR. From then on the family publishes dev and stable releases, and
+the installers offer the model.
+
+**8. Releases.** Every family publishes in the one product release per
+version, under product-neutral tags (`libreecho-vX.Y.Z`; dev builds
+`libreecho-build-…`). Each family has its own asset set and manifest. Assets
+keep the `libreecho-<slug>-` prefix. A version that does not rebuild a family
+carries that family's previous signed OTA forward unchanged, so one model's fix
+never forces a rebuild or re-test of the others.
 
 ## Safety first
 
@@ -396,10 +472,17 @@ the flag, and the browser installer refuses to install a build whose metadata
 says `false`. Only the maintainer flips it to `true`, after the acceptance
 checklist below.
 
+The descriptor also names its build family in `"build_family"`, for example
+`"mt8163-arm32"`. The family must list the target in
+`release/build-families.json`, and its SoC and architecture must match the
+descriptor's. A model on a new SoC or architecture adds a new family there
+first (see [the process](#adding-a-new-model-the-process)).
+
 Then add the target to:
 
 | File | What to add |
 |---|---|
+| `release/build-families.json` | the target, under its family (or a new family entry) |
 | `release/target.schema.json` | the new `target_id`, `release_slug`, fastboot product and `hw_profile` enums, plus an `allOf` identity block like the `biscuit` one |
 | `build/ci/target_registry.py` | `KNOWN_TARGETS` and the expected `(slug, products, hw_profile)` identity |
 | `build/ci/validate-targets.py`, `build/build.sh` | the default and usage target lists |
@@ -455,6 +538,20 @@ Commit title, changed files, exact test evidence with host and hardware results
 kept apart, `Release impact:` and `Release note:`. Never put device serials, MAC
 addresses or Wi-Fi details in a PR.
 
+Every PR also carries a `Targets:` line listing the products it may change,
+for example `Targets: lidar`. A shared fix uses `Targets: all` and carries
+hardware evidence for each existing product. A PR without the line may change
+no product. Shared fixes found during a port go in their own PRs, ahead of the
+new model's PRs.
+
+A model on a new build family also needs:
+
+6. LibreEcho (this repository): the family entry in `release/build-families.json`,
+   plus its CI leg in the per-family pipeline (a workflow change that the
+   maintainer merges).
+7. LibreEcho-Linux: the family's kernel lane in `libreecho/targets.json` and
+   CI. Never rename or extend an existing family's job.
+
 ## Acceptance checklist
 
 A model is supported when every item below has evidence recorded on the
@@ -467,6 +564,8 @@ product issue for the exact build tested. Until then its descriptor stays at
 - [ ] Platform: `test_multi_target` and `test_recovery_image_tools` pass; the image verifier accepts the target's image, DTB and identity files.
 - [ ] Product: `validate-targets.py` prints the new target and digest; the maintained suites pass.
 - [ ] A combined build packages the new target next to the existing ones, and the existing targets' images are byte-identical apart from build metadata ([product isolation](#product-isolation-one-products-code-ships-only-in-its-own-image)).
+
+- [ ] The image contains no Amazon code or binaries. Stock firmware is imported from the owner's unit at run time, and any owner-supplied component is checked against its pinned digest.
 
 **Install**
 
@@ -490,6 +589,10 @@ product issue for the exact build tested. Until then its descriptor stays at
 
 - [ ] After the first release, a signed OTA to a newer build of the **same** target installs, boots and confirms.
 - [ ] A failed or unconfirmed update rolls back to the previous slot.
+
+**Second unit**
+
+- [ ] Someone other than the porter installs the build, from stock to running image, on their own unit using the install guide. The evidence is recorded on the product issue.
 
 **Docs**
 
