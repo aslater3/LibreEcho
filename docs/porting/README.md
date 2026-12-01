@@ -45,7 +45,7 @@ one kernel build, one toolchain and one CI pipeline. The families are listed in
   per-family release assets. It never shares a CI job with another family. A
   failure in a new family never blocks or changes another family's build or
   publishing. The design is in
-  [docs/release/per-family-builds.md](../release/per-family-builds.md).
+  aslater3/LibreEcho#424 (`docs/release/per-family-builds.md`).
 
 **3. Keep products isolated.** Follow the
 [product isolation](#product-isolation-one-products-code-ships-only-in-its-own-image)
