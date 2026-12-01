@@ -52,15 +52,15 @@ class ReleaseNotesTests(unittest.TestCase):
             self.assertEqual(base, "f50069fbd4e1a886737a5c816073f113905d3080")
             self.assertRegex(base, r"^[0-9a-f]{40}$")
             self.assertEqual(
-                MODULE.comparison_base("Product", MODULE.REPOSITORIES["Product"], "0.14.7"),
+                MODULE.comparison_base("Product", MODULE.REPOSITORIES["Product"], "0.14.7", "0.15.0"),
                 "tags/radar-puffin-v0.14.7",
             )
             self.assertEqual(
-                MODULE.comparison_base("Platform", MODULE.REPOSITORIES["Platform"], "0.14.7"),
+                MODULE.comparison_base("Platform", MODULE.REPOSITORIES["Platform"], "0.14.7", "0.15.0"),
                 "heads/release/0.14.7",
             )
             self.assertEqual(
-                MODULE.comparison_base("UI", MODULE.REPOSITORIES["UI"], None),
+                MODULE.comparison_base("UI", MODULE.REPOSITORIES["UI"], None, "0.15.0"),
                 "heads/main",
             )
         finally:
