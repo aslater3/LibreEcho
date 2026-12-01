@@ -182,6 +182,12 @@ def load(path: Path) -> dict:
                 raise ValueError(f"source-git input is not pinned: {item['name']}")
             if item["redistribution"] != "source-git-pinned":
                 raise ValueError(f"source-git input has invalid redistribution: {item['name']}")
+            mirrors = item.get("mirror_urls", [])
+            if not isinstance(mirrors, list) or not all(
+                isinstance(mirror, str) and mirror.startswith("https://")
+                for mirror in mirrors
+            ):
+                raise ValueError(f"source-git input has an unfetchable mirror: {item['name']}")
         if item["name"].startswith(SENDSPIN_PREFIX):
             # Sendspin is staged from immutable, hash-verified archives, not from
             # moving git refs: every sendspin source (and each of its transitive
@@ -1251,6 +1257,29 @@ def _stage_libplist_host_tools(output: Path) -> None:
     (output / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
 
 
+def clone_pinned_source(record: dict, checkout: Path) -> None:
+    """Clone a source-git record at its pinned commit, trying mirrors in order.
+
+    The commit is the identity, so a mirror that serves the same commit is the
+    same source; only a transport failure moves on to the next URL.
+    """
+    urls = [record["url"], *record.get("mirror_urls", [])]
+    failures = []
+    for url in urls:
+        if checkout.exists():
+            shutil.rmtree(checkout)
+        try:
+            subprocess.run(["git", "clone", "--quiet", "--filter=blob:none", url,
+                            str(checkout)], check=True)
+            subprocess.run(["git", "-C", str(checkout), "checkout", "--quiet",
+                            record["commit"]], check=True)
+            return
+        except subprocess.CalledProcessError as error:
+            failures.append(f"{url}: {error}")
+    raise ValueError(f"cannot fetch {record['name']} at {record['commit']}: "
+                     + "; ".join(failures))
+
+
 def stage(
     inventory: dict,
     output: Path,
@@ -1309,8 +1338,7 @@ def stage(
                     stage_archive_tree(sub_archive, sub_destination)
                 continue
             checkout = output / record["name"]
-            subprocess.run(["git", "clone", "--quiet", "--filter=blob:none", record["url"], str(checkout)], check=True)
-            subprocess.run(["git", "-C", str(checkout), "checkout", "--quiet", record["commit"]], check=True)
+            clone_pinned_source(record, checkout)
             continue
         if record["kind"] == "source-archive-tree":
             archive_path = output / (record["name"] + ".archive")

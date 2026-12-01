@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).parents[2]
 from importlib.util import module_from_spec, spec_from_file_location
@@ -119,6 +121,47 @@ class PublicInputTests(unittest.TestCase):
             path.write_text(json.dumps({"schema": module.SCHEMA, "inputs": [{
                 "name": "x", "url": "https://example.invalid/x.git",
                 "commit": "not-a-commit", "sha256": "", "kind": "source-git",
+                "license": "MIT", "redistribution": "source-git-pinned",
+            }]}))
+            with self.assertRaises(ValueError):
+                module.load(path)
+
+
+    def test_onnxruntime_declares_a_mirror_with_the_same_pinned_commit(self):
+        data = module.load(ROOT / "build/inputs/public-inputs.json")
+        record = next(item for item in data["inputs"]
+                      if item["name"] == "onnxruntime-source")
+        self.assertEqual(record["mirror_urls"],
+                         ["https://github.com/intel/onnxruntime.git"])
+        self.assertRegex(record["commit"], r"^[0-9a-f]{40}$")
+
+    def test_source_git_clone_falls_back_to_a_mirror(self):
+        record = {
+            "name": "x", "url": "https://primary.invalid/x.git",
+            "mirror_urls": ["https://mirror.invalid/x.git"],
+            "commit": "a" * 40,
+        }
+        clones = []
+
+        def fake_run(command, check):
+            if command[1] != "clone":
+                return
+            clones.append(command[4])
+            if command[4] == record["url"]:
+                raise subprocess.CalledProcessError(128, command)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(module.subprocess, "run", side_effect=fake_run):
+                module.clone_pinned_source(record, Path(tmp) / "x")
+        self.assertEqual(clones, [record["url"], record["mirror_urls"][0]])
+
+    def test_source_git_record_rejects_a_non_https_mirror(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "inputs.json"
+            path.write_text(json.dumps({"schema": module.SCHEMA, "inputs": [{
+                "name": "x", "url": "https://example.invalid/x.git",
+                "mirror_urls": ["http://example.invalid/x.git"],
+                "commit": "a" * 40, "sha256": "", "kind": "source-git",
                 "license": "MIT", "redistribution": "source-git-pinned",
             }]}))
             with self.assertRaises(ValueError):
