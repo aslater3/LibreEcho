@@ -65,6 +65,7 @@ def validate_descriptor(value, target=None):
         raise ValueError("target profile identity mismatch")
     if not isinstance(value["hardware_accepted"], bool):
         raise ValueError("hardware_accepted must be a boolean")
+    check_descriptor_family(value, load_families(), identity)
     return value
 
 
@@ -141,3 +142,88 @@ def platform_target_args(tool, target, descriptor=None):
             raise ValueError(f"Platform {tool.name} lacks --target-descriptor-sha256 support")
         args += ["--target-descriptor-sha256", descriptor]
     return args
+
+
+# Build families: one kernel build (one CI lane) per family. See release/build-families.json.
+
+FAMILIES_PATH = ROOT / "release/build-families.json"
+FAMILIES_SCHEMA = "libreecho-build-families-v1"
+FAMILY_FIELDS = {"soc", "kernel_arch", "userspace_arch", "targets", "enabled"}
+
+
+def check_families(families, descriptors):
+    """Registry-wide rules: every known target is listed by exactly one family,
+    and each descriptor's build_family, soc and arch agree with that family."""
+    owner = {}
+    for family, spec in families.items():
+        for target in spec["targets"]:
+            if target not in KNOWN_TARGETS:
+                raise ValueError(f"build family {family} lists an unknown target")
+            if target in owner:
+                raise ValueError(f"target {target} is in two build families")
+            owner[target] = family
+    for target in KNOWN_TARGETS:
+        if target not in owner:
+            raise ValueError(f"target {target} is in no build family")
+        check_descriptor_family(descriptors[target], families, target)
+
+
+def check_descriptor_family(value, families, target):
+    family = value.get("build_family")
+    spec = families.get(family)
+    if spec is None:
+        raise ValueError(f"{target}: unknown build family")
+    if target not in spec["targets"]:
+        raise ValueError(f"{target}: build family {family} does not list it")
+    if value.get("soc") != spec["soc"] or value.get("arch") != spec["userspace_arch"]:
+        raise ValueError(f"{target}: soc or arch does not match build family {family}")
+
+
+def load_families():
+    if FAMILIES_PATH.is_symlink() or not FAMILIES_PATH.is_file():
+        raise ValueError("build family registry is unavailable or unsafe")
+    data = json.loads(FAMILIES_PATH.read_text())
+    if not isinstance(data, dict) or set(data) != {"schema", "families"} or data["schema"] != FAMILIES_SCHEMA:
+        raise ValueError("build family registry has an unexpected schema")
+    families = data["families"]
+    if not isinstance(families, dict) or not families:
+        raise ValueError("build family registry has no families")
+    for name, spec in families.items():
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+            raise ValueError("build family id is malformed")
+        if not isinstance(spec, dict) or set(spec) != FAMILY_FIELDS:
+            raise ValueError(f"build family {name} fields must be {sorted(FAMILY_FIELDS)}")
+        if not all(isinstance(spec[key], str) and spec[key] for key in ("soc", "kernel_arch", "userspace_arch")):
+            raise ValueError(f"build family {name} has a malformed soc or arch")
+        targets = spec["targets"]
+        if not isinstance(targets, list) or not all(isinstance(t, str) for t in targets) or len(set(targets)) != len(targets):
+            raise ValueError(f"build family {name} targets must be a unique list")
+        if not isinstance(spec["enabled"], bool):
+            raise ValueError(f"build family {name} enabled must be a boolean")
+    descriptors = {}
+    for target in KNOWN_TARGETS:
+        path = ROOT / "release/targets" / (target + ".json")
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("target descriptor is unavailable or unsafe")
+        descriptors[target] = json.loads(path.read_text())
+    check_families(families, descriptors)
+    return families
+
+
+def family_of(target="radar_puffin"):
+    return load_target(target)["build_family"]
+
+
+def targets_of(family):
+    families = load_families()
+    if family not in families:
+        raise ValueError(f"unknown build family: {family}")
+    return list(families[family]["targets"])
+
+
+def families_for(targets):
+    """Map a target selection to {family: [targets]}, in selection order."""
+    result = {}
+    for target in parse_targets(targets):
+        result.setdefault(family_of(target), []).append(target)
+    return result

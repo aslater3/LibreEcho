@@ -1,5 +1,6 @@
 {
   "schema": "libreecho-target-v1",
+  "build_family": "mt8163-arm32",
   "soc": "mt8163",
   "arch": "arm32",
   "kernel": {

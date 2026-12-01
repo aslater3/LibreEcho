@@ -453,6 +453,7 @@ only in the PR that records its hardware acceptance.
 ```json
 {
   "schema": "libreecho-target-v1",
+  "build_family": "mt8163-arm32",
   "soc": "mt8163",
   "arch": "arm32",
   "kernel": {"defconfig": "mt8163_arm32_defconfig", "dtb": "libreecho-radar-puffin.dtb"},
@@ -484,6 +485,7 @@ Then add the target to:
 |---|---|
 | `release/build-families.json` | the target, under its family (or a new family entry) |
 | `release/target.schema.json` | the new `target_id`, `release_slug`, fastboot product and `hw_profile` enums, plus an `allOf` identity block like the `biscuit` one |
+| `release/build-families.json` | the target in its `targets` list of the family whose `soc` and `userspace_arch` match the descriptor (`build_family` names that family; a target in no family or two families fails validation) |
 | `build/ci/target_registry.py` | `KNOWN_TARGETS` and the expected `(slug, products, hw_profile)` identity |
 | `build/ci/validate-targets.py`, `build/build.sh` | the default and usage target lists |
 | `.github/workflows/build-release.yml`, `.github/workflows/publish-release.yml` | the `targets` input description and the target choice list |
