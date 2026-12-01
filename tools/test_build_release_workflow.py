@@ -269,6 +269,11 @@ class Tests(unittest.TestCase):
   provision = (ROOT/'build/ci/provision-host.sh').read_text()
   self.assertIn('ln -sfT "$root/usr/arm-linux-gnueabihf" /usr/arm-linux-gnueabihf', provision)
   self.assertIn('ln -sfT "$root/usr/lib/gcc-cross/arm-linux-gnueabihf"', provision)
+  # Feature payload packaging needs mksquashfs/unsquashfs before the AirPlay
+  # step; the pinned image predates them, so the shared host baseline owns them.
+  self.assertIn('squashfs-tools', provision)
+  self.assertIn('mksquashfs', provision)
+  self.assertIn('unsquashfs', provision)
   # The hosted lane verifies the same host contract the container image
   # installs, so runner drift fails before the build instead of inside it.
   self.assertIn('build/ci/provision-host.sh --install --check', W)
