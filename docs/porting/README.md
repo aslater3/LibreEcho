@@ -133,6 +133,14 @@ third target on, every target is its own product, and this rule applies:
    source IDs and provenance records. Show this in the pull request. A change
    meant to affect several products is a shared fix in its own pull request,
    with hardware evidence on each product it changes.
+4. **Adding the switch is itself a shared change.** A new DT property or
+   compatible check in a shared driver, or a new hook call in a shared init
+   script, still changes the bytes of every product's image: `radar_puffin` and
+   `biscuit` share one zImage, and every product runs the shared init scripts.
+   So the first change that adds such a switch is a shared pull request
+   (`Targets: all`) with hardware evidence on each existing product. Only the
+   product's own changes after it (its DTS setting the property, its hook
+   script) leave the other images byte-identical.
 
 Existing runtime checks between `radar_puffin` and `biscuit` stay until that
 code is next changed. New code follows the rule.
