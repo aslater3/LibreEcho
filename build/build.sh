@@ -399,6 +399,9 @@ TARGETS="${TARGETS:-$TARGET}"
 python3 -B "$PIPELINE/ci/validate-targets.py" --targets "$TARGETS"
 IFS=, read -r -a selected_targets <<< "$TARGETS"
 TARGET="${selected_targets[0]}"
+# Child builders, the UI bundle among them, read the target from the
+# environment, so a target chosen with --target has to reach them too.
+export LIBREECHO_TARGET="$TARGET"
 target_values="$(python3 -B "$PIPELINE/ci/validate-targets.py" --targets "$TARGET" --shell)"
 eval "$target_values" # only schema-validated identifiers/digests; no user strings
 TOOLS_DIR="$TOOLING_SRC/tools/$TOOLS_PROFILE"
