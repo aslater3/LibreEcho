@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -27,7 +28,19 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def fixture(root: Path) -> tuple[Path, dict[str, str]]:
+def write_squashfs(path: Path, payload: bytes) -> None:
+    source = path.with_name(path.name + "-source")
+    source.mkdir()
+    (source / "payload").write_bytes(payload)
+    subprocess.run(
+        [shutil.which("mksquashfs"), str(source), str(path), "-noappend", "-all-root",
+         "-no-xattrs", "-mkfs-time", "0", "-all-time", "0", "-no-progress"],
+        check=True, capture_output=True,
+    )
+    shutil.rmtree(source)
+
+
+def fixture(root: Path, real_squashfs: bool = False) -> tuple[Path, dict[str, str]]:
     run = root / "run"
     features = run / "features"
     features.mkdir(parents=True)
@@ -63,7 +76,10 @@ def fixture(root: Path) -> tuple[Path, dict[str, str]]:
         key = "airplay" if feature == "airplay2" else feature
         payload = features / f"{feature}.squashfs"
         manifest = features / f"{feature}.manifest.json"
-        payload.write_bytes((feature + " payload").encode())
+        if real_squashfs:
+            write_squashfs(payload, (feature + " payload").encode())
+        else:
+            payload.write_bytes((feature + " payload").encode())
         manifest.write_text(json.dumps({"feature": feature}) + "\n")
         candidate[f"{key}_payload_sha256"] = digest(payload)
         candidate[f"{key}_payload_size"] = str(payload.stat().st_size)
@@ -480,12 +496,15 @@ class Tests(unittest.TestCase):
             self.assertEqual(prepared['release'], plan['release'])
 
 
+    # The Lidar release gate opens every squashfs to scan for radio firmware.
+    @unittest.skipUnless(shutil.which("mksquashfs") and shutil.which("unsquashfs"),
+                         "mksquashfs and unsquashfs are required")
     def test_lidar_signed_dev_and_nightly_manifests_have_empty_amonet(self):
         from build.tests.target_release_fixture import add_target_contract
         for release_kind in ("development", "nightly"):
             with self.subTest(release_kind=release_kind), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                run, commits = fixture(root)
+                run, commits = fixture(root, real_squashfs=True)
                 add_target_contract(run, target="lidar")
                 from build.ci.target_registry import verification_contract
                 (run / "verify.log").write_text(
