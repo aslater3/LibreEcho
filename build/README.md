@@ -37,6 +37,9 @@ roots under the job-local `public-deps/neural/` directory. The mature builder
 receives those roots explicitly; it never discovers or imports a private neural
 cache. The reduced wakeword ONNX Runtime build remains a separate run-local
 step performed by the mature builder from the same pinned ONNX Runtime source.
+The ONNX Runtime pin is fetched from `github.com/intel/onnxruntime`, which serves
+the exact v1.27.0 commit; `github.com/microsoft/onnxruntime` returns 404 since
+December 2026. The commit, not the host, is the source identity.
 
 ## Issuing a stable release
 

@@ -113,6 +113,19 @@ class PublicInputTests(unittest.TestCase):
             self.assertEqual(records[name]["kind"], "source-git")
             self.assertEqual(records[name]["redistribution"], "source-git-pinned")
 
+    def test_onnxruntime_source_names_the_host_that_serves_the_pin(self):
+        # github.com/microsoft/onnxruntime returns 404 (web, API and git), so a
+        # cold fetch from it fails. intel/onnxruntime is in the same GitHub fork
+        # network and serves the exact v1.27.0 commit; the commit pin, and the
+        # neural builder's rev-parse check against it, are unchanged.
+        data = module.load(ROOT / "build/inputs/public-inputs.json")
+        record = next(item for item in data["inputs"] if item["name"] == "onnxruntime-source")
+        self.assertEqual(record["url"], "https://github.com/intel/onnxruntime.git")
+        self.assertEqual(record["commit"], "8f0278c77bf44b0cc83c098c6c722b92a36ac4b5")
+        builder = (ROOT / "build/ci/build-public-neural-deps.sh").read_text(encoding="utf-8")
+        self.assertIn(f"ORT_COMMIT={record['commit']}\n", builder)
+        self.assertIn('[[ "$(git -C "$ORT_SOURCE" rev-parse HEAD)" == "$ORT_COMMIT" ]]', builder)
+
     def test_source_git_records_require_a_pinned_commit(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "inputs.json"
