@@ -19,7 +19,7 @@ reg = fam
 EXPECTED = {
     'mt8163-arm32': {'soc': 'mt8163', 'kernel_arch': 'arm', 'userspace_arch': 'arm32',
                      'targets': ['radar_puffin', 'biscuit'], 'enabled': True},
-    'mt8167-arm64': {'soc': 'mt8167', 'kernel_arch': 'arm64', 'userspace_arch': 'armhf',
+    'mt8167-arm64': {'soc': 'mt8167', 'kernel_arch': 'arm64', 'userspace_arch': 'arm32',
                      'targets': [], 'enabled': True},
 }
 

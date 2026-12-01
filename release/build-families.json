@@ -11,7 +11,7 @@
     "mt8167-arm64": {
       "soc": "mt8167",
       "kernel_arch": "arm64",
-      "userspace_arch": "armhf",
+      "userspace_arch": "arm32",
       "targets": [],
       "enabled": true
     }
