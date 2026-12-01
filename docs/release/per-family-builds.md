@@ -1,7 +1,7 @@
 # Per-family build and publish pipelines (design)
 
-Status: **design only, owner decision needed.** Nothing in this document is
-implemented. It covers #394 (Echo Plus 2nd Gen / Lidar adoption), applies the
+Status: **design; the owner's decisions of 2026-12-01 are recorded in section 8
+(tag rename in section 9). Nothing in this document is implemented.** It covers #394 (Echo Plus 2nd Gen / Lidar adoption), applies the
 product-isolation rule in #405, and reviews #414 (arm64 in the same build job).
 
 Owner direction, 2026-12-01: *break out the CI runs so we get individual boot
@@ -213,26 +213,23 @@ is simpler.
 
 ### 3.4 Signing environments
 
-`environment.name` may use the matrix context. Proposed:
-
-- `mt8163-arm32`: unchanged names `dev-build`, `dev-release`, `stable-release`.
-- `mt8167-arm64`: `dev-build`, `dev-release-mt8167-arm64`,
-  `stable-release-mt8167-arm64`, each with the owner as required reviewer.
-
-Approving Radar's signed build never approves Lidar's, and the Lidar signing
-lane can be disabled by removing its environment's secret without touching
-Radar. Whether Lidar uses the same OTA signing key is an open question
-(section 7); the device's own `board`/`soc` checks inside the signed manifest
-already stop a Lidar OTA from installing on Radar.
+Decided (section 8, items 3 and 4): both families use the existing environments
+`dev-build`, `dev-release` and `stable-release`, and the same OTA signing key.
+There are no `*-mt8167-arm64` environments. Approving a signed build approves
+every family's build in that run, so approval no longer separates Radar from
+Lidar. A family is switched off by its `enabled` flag in
+`release/build-families.json` (section 8, item 7), not by removing an
+environment secret. The device's own `board`/`soc` checks inside the signed
+manifest still stop a Lidar OTA from installing on Radar.
 
 ### 3.5 Selecting families
 
 | Event | Families |
 |---|---|
 | `workflow_dispatch` | From `targets`, mapped through the registry. `targets=lidar` builds only `mt8167-arm64`; `targets=radar_puffin,biscuit,lidar` builds both legs. `dev`/`prd` refuse any target with `hardware_accepted=false` at resolve, before anything builds. |
-| `schedule` (nightly) | Every family with `nightly_targets`; still `sandbox`, still never published. Optionally a separate cron per family. |
+| `schedule` (nightly) | One schedule. Every family with `nightly_targets` runs as its own job inside it; still `sandbox`, still never published (section 8, item 8). |
 | `push` to `main`/`release/**` | Every family's `default_targets`. |
-| `pull_request` | `mt8163-arm32` always. `mt8167-arm64` when the PR touches Lidar paths or shared build code (resolve diffs the PR file list against the family's path globs), or carries a `ci:all-families` label. |
+| `pull_request` | `mt8163-arm32` always. `mt8167-arm64` only when the PR touches Lidar paths or shared build paths (section 8, item 6; resolve diffs the PR file list against the family's path globs), or carries a `ci:all-families` label. |
 
 Replace the `targets` default (`inputs.targets || 'radar_puffin'`, repeated in
 four steps) with the resolved per-family target list in the matrix entry.
@@ -261,7 +258,8 @@ publication. New rule:
    if `build-family (<family>)` is `success` and its artifact
    `libreecho-<ref>-<sha7>-<family>` exists exactly once.
 4. A family that failed is reported in the job summary and omitted. No family's
-   assets are ever touched by another family's step.
+   assets are ever touched by another family's step. This applies to `dev` and
+   `prd` alike (section 8, item 5).
 
 Because `publish-release.yml` always runs from `main`, this change has to reach
 `main` before any per-family build runs a publishable dispatch, and it must
@@ -370,8 +368,9 @@ Version numbering: one SemVer sequence for the product. A version may rebuild
 one family or all of them; it never means different sources for different
 families. A family that skips versions just carries forward.
 
-Until carry-forward exists, a Lidar-only fix ships in the next product patch
-with Radar/Biscuit rebuilt from unchanged sources. With the isolation check
+Carry-forward is in 0.15 (section 8, item 2). If a Lidar-only fix had to ship
+before it exists, it would ship in the next product patch with Radar/Biscuit
+rebuilt from unchanged sources. With the isolation check
 from #405/#406 proving their images byte-identical apart from metadata, their
 release-candidate pass shrinks to smoke plus OTA.
 
@@ -389,10 +388,11 @@ Installer-Web, CLI, news and `fetch-ota-base`; and a written exception to the
 | Gate | Rule |
 |---|---|
 | `hardware_accepted=false` | Blocks `prd` **and** `dev` publication for that family (owner decision). Enforced three times: `resolve-and-preflight` refuses `dev`/`prd` dispatches naming such a target; `release_route.py` returns `none` for that family; `prepare-*-release.py` fails closed. #414 only gates stable. Until acceptance, Lidar is built as `sandbox` (unsigned) or `sandbox` + `sandbox_signing=signed` (signed artifact, owner-approved environment, Actions artifact only, 3-day retention) for hardware testing. Its dev pointer and stable alias do not exist. |
-| Accepted family, `dev` | Owner approves that family's `dev-release*` environment; publication as a dev prerelease; pointer advance stays manual per family (`advance-v3-pointer` with `target`, which gains `lidar`). |
-| Accepted family, `prd` | `validated_dev_build` per family (the family's own dev build tag); promotion parity per family; owner approves `stable-release*`. |
+| Accepted family, `dev` | Owner approves the shared `dev-release` environment (section 8, item 4); publication as a dev prerelease; pointer advance stays manual per family (`advance-v3-pointer` with `target`, which gains `lidar`). |
+| Accepted family, `prd` | `validated_dev_build` per family (the family's own dev build tag); promotion parity per family; owner approves the shared `stable-release` environment. A failed family is
+omitted and reported, not blocking (section 8, item 5). |
 | `latest` | Set only when every accepted target has a stable alias in the release (built or carried). |
-| Human approvals | Environments (`dev-release*`, `stable-release*`, `ota-signing`); workflow, ruleset and environment changes merge by the owner only (AGENTS.md merge gate rule 4). |
+| Human approvals | Environments (`dev-release`, `stable-release`, `ota-signing`; shared, section 8 item 4); workflow, ruleset and environment changes merge by the owner only (AGENTS.md merge gate rule 4). |
 
 ## 6. Migration, as ordered PRs
 
@@ -411,8 +411,11 @@ target `release/0.15.0` unless noted; `publish-release.yml` also needs `main`.
 | 8 | Installer-Web | Worker `POINTER_TAG` gains `lidar`; `targets.js` reads per-family manifests and `carried_from`; Lidar profile stays hidden (#394). Worker redeploy is a human step. | agent PR, human deploy |
 | 9 | Linux | `checks.yml` `target_artifacts`: arm64 lane (`Image`, `arch/arm64/boot/dts/<dtb>`, artifact names not hardcoded `arm32`). | agent |
 | 10 | libreecho-stats | `hw: lidar`. | agent |
-| 11 | Product | Carry-forward (section 4.4) in prepare/publish, CLI installer and `run-one-shot.sh`. Can follow 0.15.0. | **H** |
+| 11 | Product | Carry-forward (section 4.4) in prepare/publish, CLI installer and `run-one-shot.sh`. In 0.15 (section 8, item 2), before the 0.15.0 cut. | **H** |
 | 12 | Docs | `docs/RELEASING.md`: per-family dev/stable steps, mirror copy unchanged. | agent |
+| 13 | Worker, Installer-Web, Platform, Product, CLI | **Tag rename, phase 1** (section 9.5): every consumer accepts both the `radar-puffin-*` and `libreecho-*` patterns and derives asset prefixes from slug and version, not from the tag. No publisher change. Worker deploy and Platform OTA are human steps. | **H** for Worker deploy, Platform OTA and release tooling; agent for the rest |
+| 14 | Product | **Tag rename, phase 2** (section 9.5): publish `libreecho-v*`, `libreecho-build-*` and `libreecho-nightly-*` tags, with the Worker alias for old dev tags. Human first adds the new tag patterns to the `release-tags` ruleset. | **H** |
+| 15 | Product | **Tag rename, phase 3**: remove the old patterns once no supported consumer needs them. | **H** |
 
 PRs 1-3 can land before any Lidar code: with only `mt8163-arm32` registered the
 matrix has one leg and the release is unchanged. That is the moment to prove
@@ -478,25 +481,153 @@ not billed; the limits are wall clock, 20 concurrent jobs, and the 10 GB cache):
 The Lidar estimates are not measured; the first sandbox run of PR 3 + #414
 should record them.
 
-## 8. Open questions for the owner
+## 8. Decisions (owner, 2026-12-01)
 
-1. **Publishing:** (a) one release per version with per-family assets and
-   carry-forward (recommended), or (b) per-family tags?
-2. **Carry-forward now or later?** Until it exists, a Lidar-only fix needs a
-   product patch with Radar/Biscuit rebuilt unchanged (smoke + OTA pass).
-3. **Same OTA signing key** for both families, or a separate Lidar key (needs a
-   new trust root in the mt8167 image and a separate environment secret)?
-4. **Environments:** create `dev-release-mt8167-arm64` and
-   `stable-release-mt8167-arm64`, or reuse `dev-release`/`stable-release`?
-5. **Stable with a failed family:** publish the families that passed
-   automatically (fits "never block Radar"), or fail the `prd` publish and
-   re-dispatch without the failed family (more explicit)? The design assumes
-   the former for `dev` and asks for `prd`.
-6. **PR builds for Lidar:** always, only when Lidar/shared build paths change
-   (proposed), or only nightly?
-7. **Descriptor field** `build_family` (changes the descriptor digest once, in
-   0.15.0) or a registry-only mapping?
-8. **Nightly:** one schedule building both families, or separate crons?
-9. **Lidar asset naming:** keep `libreecho-lidar-<tag minus radar-puffin->-*`
-   under `radar-puffin-*` tags (no change to any regex), or rename the product
-   tag prefix in a future breaking release?
+The owner answered every open question from the first draft. The sections above
+are changed to match. Already decided before this round: no Lidar dev or stable
+publishing while `hardware_accepted=false`; `radar_puffin` and `biscuit` are one
+family; Lidar is its own family.
+
+1. **Publishing: (a).** One GitHub Release per version, with per-family asset
+   sets and manifests (section 4.1). Option (b) is rejected.
+2. **Carry-forward: in 0.15.** Migration PR 11 moves into 0.15 and must merge
+   before the 0.15.0 cut (section 4.4).
+3. **Signing key: shared.** Lidar uses the same OTA signing key as Radar. The
+   mt8167 image gets no new trust root. Platform PR 7 keeps the slug, `soc` and
+   boot-size work only.
+4. **Signing environments: shared.** Lidar reuses `dev-build`, `dev-release` and
+   `stable-release`. There are no separate Lidar environments (section 3.4).
+   Consequence: one approval covers every family's signed build in that run, so
+   a family is switched off with its `enabled` flag (item 7), not by removing an
+   environment secret.
+5. **Stable run with a failed family.** The families that passed publish
+   automatically, for `dev` and `prd` alike. The failed family is reported in
+   the job summary. Consequence: a family with an earlier stable alias carries
+   it forward (4.4). A family with none is absent from that version, and the
+   `latest` rule (section 5) covers only accepted families.
+6. **Lidar CI.** Lidar builds on PRs only when Lidar or shared build paths
+   change, and nightly. The `ci:all-families` label stays as proposed in 3.5.
+7. **Family membership.** A `build_family` descriptor field plus
+   `release/build-families.json` (section 2.2). The registry also gets an
+   `enabled` flag, default true, which switches a family off (item 4).
+8. **Nightly.** One schedule. Each family is its own job inside it. No cron per
+   family.
+9. **Tag names.** Renamed to a product-neutral scheme (section 9). Asset names
+   do not change.
+
+## 9. Tag rename
+
+### 9.1 Problem
+
+Release tags are `radar-puffin-vX.Y.Z`, `radar-puffin-build-…` and
+`radar-puffin-nightly-…`. The product is no longer one board, so the tag names
+a board. Renaming the tag is a breaking change for every consumer that parses it,
+so this section lists each consumer and a transition that keeps field devices
+working.
+
+### 9.2 Scheme (proposed, for owner confirmation)
+
+| Kind | Tag | Example | Asset prefix (unchanged from today) |
+|---|---|---|---|
+| Stable | `libreecho-vX.Y.Z` | `libreecho-v0.15.0` | `libreecho-<slug>-vX.Y.Z-*` |
+| Dev build | `libreecho-build-<sha7>-<source-set-16>-<artifact-set-16>` | `libreecho-build-83bee8c-…` | `libreecho-<slug>-build-…-*` |
+| Nightly | `libreecho-nightly-<sha7>-<16>-<16>` | `libreecho-nightly-…` | `libreecho-<slug>-nightly-…-*` |
+| Board pointer | `<slug>-dev-channel` (unchanged) | `radar-puffin-dev-channel` | (see 9.6) |
+
+Rules:
+
+- **Asset prefix comes from the slug and the version or build id, never from the
+  tag.** For Radar this gives `libreecho-radar-puffin-v0.15.0-*`, which is the
+  name today's assets already use, so assets, `SHA256SUMS` and existing download
+  URLs stay byte-identical. Today's derivation `libreecho-<tag>` and the
+  `${TAG#radar-puffin-}` string cuts are what must go.
+- **No collision.** Checked 2026-12-01: `aslater3/LibreEcho` has 196 tags and
+  none starts with `libreecho`; `LibreEcho/LibreEcho` has 3 tags
+  (`radar-puffin-v0.14.4`–`v0.14.6`).
+- **Protection gap.** The `release-tags` ruleset (id 24846269) covers only
+  `refs/tags/v*` and `refs/tags/radar-puffin-v*`. The new patterns are not
+  protected. A human adds them before phase 2.
+
+### 9.3 Consumer table
+
+Read on Platform `release/0.15.0` (current head), Installer-Web `main`,
+Docs `main`, `libreecho-stats` `main`, `LibreEcho/LibreEcho` (via `gh api`),
+and Product at this PR's base `98b535a` (`release/0.15.0` has since moved to
+`b7f60a0`; its only changes are `CONTRIBUTING.md` and `docs/porting/README.md`,
+with no tag lines).
+
+"Breaks if new tags ship first" means: before phase 2, with a publisher that
+emits new tags.
+
+| # | Consumer (file:line) | Pattern used | Field dependency | Breaks if new tags ship first? |
+|---|---|---|---|---|
+| 1 | Platform `tools/mt8163-arm32/initramfs/libreecho-update-fetch:299` | `$RELEASE_BASE/latest/download/libreecho-<slug>-<channel>.ota.tar`. Ignores the tag. | Every stable check on every device | **No** |
+| 2 | Platform `libreecho-update-fetch:339, 348, 79` | Dev pointer `download/<slug>-dev-channel/release-pointer-v3.txt`; line 1 must match `^radar-puffin-(build\|nightly)-…$` (348); candidate check at 79 | Dev-channel devices on 0.14.x | **Yes.** The pointer is rejected (`dev_discovery_tag`) and dev updates stop. Fails closed. |
+| 3 | Platform `libreecho-update-fetch:321` | Dev OTA URL `download/<tag>/libreecho-<slug>-${DEV_RELEASE_TAG#radar-puffin-}.ota.tar`: the asset name is derived from the tag | Dev-channel devices | **Yes** (with 2). New code must derive from the new tag's build id |
+| 4 | Platform `libreecho-generation:394` | Feature payloads `$release_base/download/<signed manifest release>/<asset>`. The tag comes from the signed manifest. `release_base` is `dl.libreecho.org` (`libreecho-update-fetch:45`) or GitHub | Every device fetching features | **Yes**, through row 5 |
+| 5 | `dl.libreecho.org` Worker, Installer-Web `mirror/worker/src/worker.js` | `POINTER_TAG` line 25 (`radar-puffin\|biscuit`-dev-channel only); `TAG` line 27 `^radar-puffin-(v…\|nightly-…\|build-…)$`, applied to `/<tag>/<asset>` and `/download/<tag>/<asset>` at 138 and 124–148. Anything else is a 404 | 0.14.x devices (rows 2–4) and browser or CLI downloads through the mirror | **Yes: 404 for new tags.** The Worker must accept both patterns before the first new-tag release. Human deploy |
+| 6 | Installer-Web `js/release.js:52, 96, 101, 110–117` | `TAG_PATTERN`; `assetPrefix(tag) = libreecho-${tag}` (96) used for `…-SHA256SUMS`; `releases?per_page=30`; stable only when the kind starts with `v`, otherwise "development" | Browser installer copies already served | **Yes.** Old copies show new releases as development or hide stable ones. Fixed by the new copy |
+| 7 | Installer-Web `js/targets.js:134–136, 148, 157` | `isStableReleaseTag` = `^radar-puffin-v…$`; Radar prefix `prefix: libreecho-${tag}` (157) | New browser installer | **Yes, as a build-time trap:** `libreecho-v0.15.0` gives the prefix `libreecho-libreecho-v0.15.0`. Derive from slug and version |
+| 8 | Installer-Web `js/profiles.js:14` | `tagPattern: /^radar-puffin-(v…)$/`; no caller found in `js/` | None found | No |
+| 9 | CLI `tools/libreecho-install.py:33, 470, 958–961, 2019–2027, 2084, 2125–2127` | `RELEASE` regex (33) enforced in three places (2084, 2019–2027, 2125); `target_asset_prefix` (958–961) builds `libreecho-<tag>` for Radar; `reuse_alias` (470) | Installer copies that users already have | **Yes.** Old copies reject new tags. Explicit `radar-puffin-*` tags keep working on old copies |
+| 10 | `tools/run-one-shot.sh:99, 110, 120, 128` | `releases/latest` lookup (99), then tag regex (120); prefix `libreecho-${slug}-${TAG#radar-puffin-}` (110, 128) | Fresh installs via `latest` | **Yes**: `latest` resolves to a rejected tag. Explicit old tags still work |
+| 11 | Platform `tools/mt8163-arm32/initramfs/libreecho-ping:118–123` | Short SHA from the tag, `radar-puffin-(build\|nightly)-…`; returns no value when it does not match (`return 1`) | Telemetry field only | Degrades: no short SHA is sent. Does not block |
+| 12 | Platform `libreecho-target-manifest:143` | Generic token check on `release` | Every device that verifies a manifest | No. Any token passes; not a break found |
+| 13 | Product `.github/workflows/build-release.yml:162, 174, 246, 259, 1369`; `publish-release.yml:54, 243–244`; `build/build.sh:487` | Tag output and release notes path `release/radar-puffin-vX.Y.Z.md`; validated dev build regex; release lookup by tag; immutable-tag check | Product CI | Product-side; change with the publisher in phase 2 |
+| 14 | Product `build/ci/fetch-ota-base.py:22–24, 161, 204, 221` | `STABLE_TAG`, `DEV_TAG`, `DEV_CHANNEL`, `'radar-puffin-v' + build_release` | Baseline for the OTA build | Yes if the publisher changes first. Accept both |
+| 15 | Product `build/ci/ota_v3_product.py:30, 71`; `ota_v2_product.py:666`; `release_completeness.py:34`; `target_registry.py:100`; `release_route.py:41`; `prepare-stable-release.py:164`; `publish-stable-release.sh:10`; `prepare-dev-release.py:94, 387`; `prepare-twrp-installs.py:34`; `publish_dev_pointer.py:21, 43` | Regexes and tag construction. `ota_v3_product.py:71` requires `plan['release'] == 'radar-puffin-v' + version` | Signed plan and manifest `release` values | Product-side; each needs both patterns in phase 1 |
+| 16 | Product `build/ci/generate-release-notes.py:18, 186`; `generate-news.py:55–62`; `publish-news.yml:99` | Stable tag regex; base tag; news reads generic `tagName` with no regex; `news-feed` tag | News and release notes | No for news (generic). Release-note tag regex needs both patterns |
+| 17 | Product `tools/prepare-release.py:15`, `tools/prepare-sbom.py:14`, `release/provenance.schema.json:9`, `docs/RELEASING.md:179, 239`, `tools/README.md:177`, `SECURITY.md`, `README.md:143` | Regexes, schema pattern and documentation examples | Operators and docs | No (not devices). Update in phase 2 |
+| 18 | `libreecho-stats` `src/worker.js:7, 45, 66` | `HW` is `radar`/`biscuit`; `ver` is bare SemVer from the device. Reads no tag | Opt-in ping counter | No |
+| 19 | LibreEcho-Docs `index.html` (release links, `releases/download/radar-puffin-v0.14.x/…`); `README.md:68`; `tests/site-check.py:55, 190–194, 230` | Hard-coded radar tags and asset names; the site check asserts them | Public site, not devices | No. Old links stay valid because old tags stay published. Site check updated in phase 2 |
+| 20 | GH fallback mirror `LibreEcho/LibreEcho` | Three radar tags, copied by hand; `releases/latest` = `radar-puffin-v0.14.6` | Mirror copies | No. Copy step uses the new tags in phase 2 |
+
+Human settings: the `release-tags` ruleset (add the new patterns), and a
+decision on the board pointers (9.6).
+
+### 9.4 Field-device risk found
+
+1. **Stable OTA: no change.** Row 1 uses `latest/download/<asset>`, which ignores
+   the tag. This is the main path, and it is safe.
+2. **Worker 404 (row 5): blocker.** The mirror rejects `/download/<new tag>/…`.
+   0.14.x devices fetch feature payloads through the mirror (rows 4 and 5). A new
+   tag must not be published until the Worker accepts both patterns.
+3. **0.14.x dev channel (rows 2–3): fails closed.** The pointer is rejected and
+   dev devices stop receiving dev builds. Phase 2 keeps the old pointer line
+   and adds the Worker alias (9.5), so these devices keep working.
+4. **Installers already in the field (rows 9, 10, 6).** Old CLI copies reject
+   new tags, and fresh installs via `latest` break. Explicit `radar-puffin-*`
+   tags keep working, and those tags stay published. Old browser copies list new
+   stable releases as development. This cannot be fixed on old copies, so the
+   old tags stay published and the docs point to them.
+5. **Build-time trap (row 7).** Installer-Web derives the prefix from the tag, so
+   a new tag would produce `libreecho-libreecho-v0.15.0`. This must be fixed
+   before any new-tag release.
+6. **Telemetry (row 11).** Dev builds lose their short SHA in ping. Not blocking.
+
+### 9.5 Transition
+
+- **Phase 1: accept both, no publisher change (PR 13).** Worker `TAG` and
+  `POINTER_TAG` (human deploy); Installer-Web `release.js`, `targets.js` and
+  `profiles.js` (prefix from slug and version); CLI `install.py` and
+  `run-one-shot.sh`; Platform `libreecho-update-fetch`, `libreecho-ping` and the
+  dev OTA name, derived from either tag form (Platform OTA, human); Product rows
+  13–17. Phase 1 also adds the new patterns to the `release-tags` ruleset
+  (human).
+- **Phase 2: switch the publisher (PR 14).** Stable and dev tags become
+  `libreecho-*`. The board pointer keeps line 1 in the old form
+  (`radar-puffin-build-…`) and the Worker maps `/download/radar-puffin-build-X/…`
+  to the `libreecho-build-X` release. Asset names are the same in both, so the
+  alias is only a tag path change. Stable is unaffected.
+- **Phase 3: remove the aliases and old patterns (PR 15).** Only when no
+  supported device or installer needs them. Old tags stay published forever,
+  because they are immutable.
+
+### 9.6 Owner questions raised by the survey
+
+1. Confirm the scheme in 9.2, including the asset prefix rule.
+2. Board pointers `radar-puffin-dev-channel` and `biscuit-dev-channel` contain
+   the board slug, not the product name. Keep them (recommended, since renaming
+   breaks 0.14.x dev devices) or rename them?
+3. Confirm the Worker alias for 0.14.x dev devices in phase 2, and when phase 3
+   removes it.
