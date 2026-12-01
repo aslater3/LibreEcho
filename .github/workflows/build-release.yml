@@ -432,9 +432,11 @@ jobs:
             libdbus-1-dev:armhf dbus-daemon:armhf
           # The cross compilers are amd64 packages.  Resolve them from a fresh
           # index of our own: the runner image's index goes stale, and a
-          # superseded version is no longer served (404).
+          # superseded version is no longer served (404).  The package cache
+          # (pkgcache.bin) also goes under host_root, so apt never touches the
+          # root-owned /var/cache/apt.
           host_root="$RUNNER_TEMP/host-apt"
-          mkdir -p "$host_root/lists/partial"
+          mkdir -p "$host_root/lists/partial" "$host_root/cache"
           printf '%s\n' \
             'deb [arch=amd64] http://archive.ubuntu.com/ubuntu noble main universe' \
             'deb [arch=amd64] http://archive.ubuntu.com/ubuntu noble-updates main universe' \
@@ -444,6 +446,7 @@ jobs:
             -o Dir::Etc::sourcelist="$RUNNER_TEMP/host.sources.list"
             -o Dir::Etc::sourceparts=-
             -o Dir::State::lists="$host_root/lists"
+            -o Dir::Cache="$host_root/cache"
             -o APT::Architecture=amd64
           )
           apt-get "${host_opts[@]}" update
