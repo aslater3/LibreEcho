@@ -6,6 +6,7 @@ on:
     paths:
       - 'build/container/**'
       - 'build/ci/provision-host.sh'
+      - 'build/inputs/reviewed/python-wheels/**'
   workflow_dispatch:
 
 permissions:
