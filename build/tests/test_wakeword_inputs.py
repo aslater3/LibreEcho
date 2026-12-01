@@ -96,6 +96,12 @@ class WakeWordInputTests(unittest.TestCase):
         ):
             self.assertIn(variable, build)
 
+    def test_removed_openwakeword_models_are_not_pinned(self) -> None:
+        build = (ROOT / "build/build.sh").read_text()
+        for model in ("melspectrogram.onnx", "embedding_model.onnx",
+                      "alexa_v0.1.onnx"):
+            self.assertNotIn(model, build)
+
 
 if __name__ == "__main__":
     unittest.main()

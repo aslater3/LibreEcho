@@ -865,7 +865,7 @@ if [[ "$FEATURES_ENABLED" == 1 ]]; then
       echo "ERROR: explicit wakeword dependency is missing or a symlink: $WAKE_FLATBUFFERS_PYTHON" >&2
       exit 1
     }
-    pinned_inputs+=(speexdsp-SpeexDSP-1.2.1.tar.gz melspectrogram.onnx embedding_model.onnx alexa_v0.1.onnx)
+    pinned_inputs+=(speexdsp-SpeexDSP-1.2.1.tar.gz)
   fi
 fi
 if [[ "$KERNEL_ARCH" == arm64 ]]; then
