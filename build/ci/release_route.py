@@ -38,7 +38,7 @@ def route(request, branch, event):
         if not release or event != 'workflow_dispatch':
             raise ValueError('stable publication requires manual release branch')
         version = release.group(1)
-        if request.get('version') != version or request.get('release_tag') != 'radar-puffin-v' + version:
+        if request.get('version') != version or request.get('release_tag') not in ('radar-puffin-v' + version, 'libreecho-v' + version):
             raise ValueError('stable identity mismatch')
         for key in ('release_notes', 'ssh_enabled'):
             if not request.get(key):

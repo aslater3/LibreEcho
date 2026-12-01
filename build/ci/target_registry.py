@@ -95,11 +95,22 @@ def parse_targets(value):
     return targets
 
 
-def asset_prefix(tag, target=DEFAULT):
-    slug = load_target(target)["release_slug"]
-    if not re.fullmatch(r"radar-puffin-(?:v\d+\.\d+\.\d+|(?:build|nightly)-[0-9a-f-]+)", tag):
+RELEASE_TAG = re.compile(r"(?:radar-puffin|libreecho)-(?P<suffix>v\d+\.\d+\.\d+|(?:build|nightly)-[0-9a-f-]+)")
+
+
+def release_suffix(tag):
+    """The version or build id of a release tag, in either scheme (radar-puffin-* or libreecho-*)."""
+    match = RELEASE_TAG.fullmatch(tag) if isinstance(tag, str) else None
+    if match is None:
         raise ValueError("invalid combined release tag")
-    return "libreecho-" + (tag if target == DEFAULT else slug + "-" + tag.removeprefix("radar-puffin-"))
+    return match.group("suffix")
+
+
+def asset_prefix(tag, target=DEFAULT):
+    # Assets are named from the slug and the version or build id, never from the
+    # tag prefix, so an old tag and its product-neutral equivalent share assets.
+    slug = load_target(target)["release_slug"]
+    return "libreecho-" + slug + "-" + release_suffix(tag)
 
 
 def target_from_product(product, override=None):

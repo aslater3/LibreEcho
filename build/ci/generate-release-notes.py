@@ -15,7 +15,7 @@ REPOSITORIES = {
     "UI": "aslater3/LibreEcho-UI",
 }
 VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
-TAG = re.compile(r"^radar-puffin-v([0-9]+\.[0-9]+\.[0-9]+)$")
+TAG = re.compile(r"^(?:radar-puffin|libreecho)-v([0-9]+\.[0-9]+\.[0-9]+)$")
 
 
 def fail(message: str) -> None:

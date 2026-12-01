@@ -171,7 +171,7 @@ jobs:
                 echo "ERROR: stable release-notes title must match the requested version" >&2; exit 1;
               }
               # Stable ships what was hardware tested: name the validated dev build.
-              [[ "$VALIDATED_DEV_BUILD" =~ ^radar-puffin-build-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16}$ ]] || {
+              [[ "$VALIDATED_DEV_BUILD" =~ ^(radar-puffin|libreecho)-build-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16}$ ]] || {
                 echo "ERROR: stable builds require validated_dev_build (the hardware-validated dev build tag)" >&2; exit 1;
               }
               ;;

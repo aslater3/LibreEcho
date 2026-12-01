@@ -663,7 +663,7 @@ def validate_stable_publisher(output: Path, release_tag: str, expected_key_sha25
     """Run every stable gate without making a GitHub API call."""
     if output.is_symlink() or not output.is_dir():
         fail("stable release directory is unavailable")
-    match = re.fullmatch(r"radar-puffin-v([0-9]+\.[0-9]+\.[0-9]+)", release_tag)
+    match = re.fullmatch(r"(?:radar-puffin|libreecho)-v([0-9]+\.[0-9]+\.[0-9]+)", release_tag)
     if match is None:
         fail("stable release tag is malformed")
     version = match.group(1)
