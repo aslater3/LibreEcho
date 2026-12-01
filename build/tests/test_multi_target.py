@@ -103,6 +103,9 @@ def prepare(script, artifact, output, product=None, extra=()):
     return subprocess.run(cmd + list(extra), capture_output=True, text=True, timeout=180)
 
 
+# Radar DTB make targets: the bare file name before Linux 6.18, mediatek/ with it.
+RADAR_DTB_MAKE_TARGETS = ('libreecho-radar-puffin.dtb', 'mediatek/libreecho-radar-puffin.dtb')
+
 class DescriptorTests(unittest.TestCase):
     def test_valid_descriptors_and_canonical_digest(self):
         for target in KNOWN_TARGETS:
@@ -137,8 +140,11 @@ class DescriptorTests(unittest.TestCase):
         for target in KNOWN_TARGETS:
             with self.subTest(shell=target):
                 values = dict(line.split('=', 1) for line in run(target, shell=True).stdout.splitlines())
+                # The DTB make target is whatever the descriptor names: the bare file
+                # before the Linux 6.18 kernel, mediatek/<file> with it (#399).
                 self.assertEqual((values['KERNEL_ARCH'], values['KERNEL_DEFCONFIG'], values['KERNEL_DTB_NAME']),
-                                 ('arm', 'mt8163_arm32_defconfig', 'libreecho-radar-puffin.dtb'))
+                                 ('arm', 'mt8163_arm32_defconfig', load_target(target)['kernel']['dtb']))
+                self.assertIn(values['KERNEL_DTB_NAME'], RADAR_DTB_MAKE_TARGETS)
         for targets in (['radar_puffin'], ['biscuit', 'radar_puffin']):
             with self.subTest(targets=targets): require_shared_kernel(targets)
         # No registered target has a different kernel yet: give biscuit one.
@@ -190,8 +196,24 @@ class DescriptorTests(unittest.TestCase):
                 self.assertEqual(platform_target_args(tool, target, descriptor_sha256(target)), ['--target', target, '--target-descriptor-sha256', descriptor_sha256(target)])
 
     def test_radar_and_biscuit_descriptor_digests_unchanged(self):
-        self.assertEqual(descriptor_sha256('radar_puffin'), 'b9e8c5a78178f697634aa3a705ef52efe9f039a162413e289d3e85df3a5b39ab')
-        self.assertEqual(descriptor_sha256('biscuit'), '7c58bec0e9f09652d7ff7ce587c0eb58ee3bd5a22b320ff127f3f85c1690c454')
+        # The generalised schema must not change the Radar/Biscuit descriptors.
+        # The Linux 6.18 kernel (#399) legitimately moves kernel.dtb to
+        # mediatek/libreecho-radar-puffin.dtb; pin the digests for each of the
+        # two DTB paths so this holds whichever of #396/#399 merges first.
+        expected = {
+            'libreecho-radar-puffin.dtb': {
+                'radar_puffin': 'b9e8c5a78178f697634aa3a705ef52efe9f039a162413e289d3e85df3a5b39ab',
+                'biscuit': '7c58bec0e9f09652d7ff7ce587c0eb58ee3bd5a22b320ff127f3f85c1690c454'},
+            'mediatek/libreecho-radar-puffin.dtb': {
+                'radar_puffin': 'd3c504f2ffadd6015de06a88725b9288f96adc26fbc136fffd581cd03f6b34f5',
+                'biscuit': '7edf76eaddbf4b30ffe95e4d4b4ffe2bbdf4b28e82920c042b977cba7e34803e'},
+        }
+        self.assertEqual(set(expected), set(RADAR_DTB_MAKE_TARGETS))
+        for target in ('radar_puffin', 'biscuit'):
+            with self.subTest(target=target):
+                dtb = load_target(target)['kernel']['dtb']
+                self.assertIn(dtb, expected)
+                self.assertEqual(descriptor_sha256(target), expected[dtb][target])
 
     def test_installer_embedded_mapping_matches_descriptors(self):
         expected = {t: {k: load_target(t)[k] for k in ('release_slug', 'fastboot_products')} for t in KNOWN_TARGETS}
