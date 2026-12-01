@@ -46,6 +46,8 @@ TARGETS_DIR = HERE.parent.parent / 'release' / 'targets'
 MKIMG_MAGIC = bytes.fromhex('88168858')
 MKIMG_SIZE = 0x200
 ZIMAGE_MAGIC = 0x016F2818
+ZIMAGE_TABLE_MAGIC = 0x5A534C4B  # 'KLSZ', second word of the decompressor's .table
+STUB_BSS_MAX = 0x10000  # decompressor .bss between _edata and _end
 GZIP_MAGIC = b'\x1f\x8b\x08'
 XZ_MAGIC = b'\xfd7zXZ\x00'
 UI_MANIFEST = 'usr/local/share/libreecho/ui-manifest.txt'
@@ -64,6 +66,11 @@ NEWC_HEADER = re.compile(rb'070701[0-9A-Fa-f]{104}')
 VERSION = re.compile(r'\d+\.\d+\.\d+')
 HEX40 = re.compile(r'[0-9a-f]{40}')
 HEX_ID = re.compile(r'[0-9a-f]{12,64}')
+# The only labels --base-meta/--head-meta may declare, and the value each takes.
+CLI_META_LABELS = {
+    'product': HEX40, 'platform': HEX40, 'linux': HEX40, 'ui': HEX40,
+    'ui-source-digest': re.compile(r'[0-9a-f]{64}'), 'version': VERSION,
+}
 
 
 class InputError(Exception):
@@ -79,6 +86,8 @@ class Metadata:
     values: dict = field(default_factory=dict)  # label -> set[str]
 
     def add(self, label, value):
+        if value is not None and not isinstance(value, str):
+            raise InputError(f'metadata {label} is not a string: {value!r}')
         value = (value or '').strip()
         if value and value not in ('unknown', 'nogit'):
             self.values.setdefault(label, set()).add(value)
@@ -209,8 +218,101 @@ def normalise_vmlinux(vmlinux):
     return NEWC_HEADER.sub(mtime, data), bool(epochs)
 
 
+def word(blob, offset):
+    return struct.unpack_from('<I', blob, offset)[0]
+
+
 def stub_words(blob, start, end):
-    return [struct.unpack_from('<I', blob, o)[0] for o in range(start, end - 3, 4)]
+    return [word(blob, o) for o in range(start, end - 3, 4)]
+
+
+@dataclass
+class ZImageLayout:
+    """Where the ARM decompressor's link-time addresses point (offset = address).
+
+    arch/arm/boot/compressed/vmlinux.lds: .text, .table, .rodata, then
+    .piggydata (the compressed kernel, input_data .. input_data_end), then
+    ALIGN(4): .got.plt and .got, a pad to ALIGN(8) = _edata = the file end,
+    then __bss_start (= _edata), .bss, _end, the stack.
+    """
+    piggy_start: int
+    piggy_end: int       # input_data_end; __piggy_size_addr = piggy_end - 4
+    got: int             # _etext = _GLOBAL_OFFSET_TABLE_ = ALIGN(4) after the piggy
+    edata: int           # header word 0x2c (_magic_end) = __bss_start
+    end: int             # _end, from LC0
+    table: int           # header word 0x38 (_magic_table)
+    lc0: int             # LC0: .word LC0, __bss_start, _end, _got_start, _got_end
+
+    def shift_to(self, other, address):
+        """Address in this image -> the same symbol's address in other, or None."""
+        if self.piggy_end - 4 <= address <= self.piggy_end:
+            return address + other.piggy_end - self.piggy_end
+        if max(self.got, self.piggy_end + 1) <= address < self.edata:
+            return address + other.got - self.got
+        if self.edata <= address <= self.end:
+            return address + other.edata - self.edata
+        return None
+
+
+def zimage_layout(blob, piggy):
+    """Find the decompressor's address slots, or None when the layout is not the known one."""
+    start, end = piggy[0], piggy[1]
+    if len(blob) < 0x40 or word(blob, 0x2c) != len(blob) or len(blob) % 8:
+        return None
+    table = word(blob, 0x38)
+    if not 0x40 <= table <= start - 12 or table % 4 or word(blob, table + 4) != ZIMAGE_TABLE_MAGIC:
+        return None
+    edata = len(blob)
+    # LC0 is the only word in the stub that holds its own address, followed
+    # by __bss_start (= _edata, already 8-aligned).
+    for lc0 in range(0x40, start - 36, 4):
+        if word(blob, lc0) == lc0 and word(blob, lc0 + 4) == edata:
+            break
+    else:
+        return None
+    _end = word(blob, lc0 + 8)
+    if not edata <= _end <= edata + STUB_BSS_MAX:
+        return None
+    return ZImageLayout(start, end, (end + 3) & ~3, edata, _end, table, lc0)
+
+
+def stub_slot(o, a, b, la, lb):
+    """Name of the known address slot at prefix offset o whose a->b change is
+    exactly the layout shift, or None. Every other stub word must be equal."""
+    wa, wb = word(a, o), word(b, o)
+    if o == 0x2c:
+        return '_magic_end' if (wa, wb) == (la.edata, lb.edata) else None
+    if o == la.table + 8:  # .table: __piggy_size_addr - _start
+        return 'table piggy size' if (wa, wb) == (la.piggy_end - 4, lb.piggy_end - 4) else None
+    if la.lc0 + 4 <= o <= la.lc0 + 16:  # LC0: __bss_start, _end, _got_start, _got_end
+        return 'LC0' if la.shift_to(lb, wa) == wb else None
+    lc1 = la.lc0 + 20
+    if o == lc1:  # .L_user_stack_end - LC1 (the stack follows _end)
+        return 'LC1 stack' if wa + lc1 - la.end == wb + lc1 - lb.end > 0 else None
+    if o == lc1 + 4:  # _edata - LC1
+        return 'LC1 edata' if (wa + lc1, wb + lc1) == (la.edata, lb.edata) else None
+    if o == lc1 + 8:  # .Lheadroom: _end - restart + constant
+        return 'headroom' if wb - wa == lb.end - la.end else None
+    if o == lc1 + 12:  # .Linflated_image_size_offset: (input_data_end - 4) - .
+        return 'inflated size' if (wa + o, wb + o) == (la.piggy_end - 4, lb.piggy_end - 4) else None
+    # A -fpic GOT reference in the C decompressor: ldr rX, [pc, #imm] loads
+    # this literal and add rX, pc, rX turns it into a GOT entry's address.
+    for load in range(max(0, o - 8 - 4095) & ~3, o - 7, 4):
+        insn = word(a, load)
+        if insn & 0x0F7F0000 != 0x051F0000 or insn >> 28 == 0xF:
+            continue
+        offset = insn & 0xFFF
+        if load + 8 + (offset if insn & 0x00800000 else -offset) != o:
+            continue
+        rt = (insn >> 12) & 0xF
+        for site in range(load + 4, min(load + 20, la.piggy_start - 3), 4):
+            add = word(a, site)
+            if add & 0x0FFFFFFF == 0x008F0000 | rt << 12 | rt and add >> 28 != 0xF:
+                ta, tb = wa + site + 8, wb + site + 8
+                if max(la.got, la.piggy_end + 1) <= ta < la.edata and la.shift_to(lb, ta) == tb:
+                    return 'GOT reference'
+                return None
+    return None
 
 
 def compare_zimage(a, b):
@@ -224,22 +326,29 @@ def compare_zimage(a, b):
     vb, kb = normalise_vmlinux(pb[2])
     if va != vb:
         return False, set(), f'decompressed kernel differs at offset 0x{first_difference(va, vb):x}'
-    # The decompressor around the compressed kernel is the same code; only
-    # addresses past the compressed data move, by at most its size change
-    # rounded up to the section alignment.
-    if pa[0] != pb[0]:
-        return False, set(), 'zImage decompressor size differs'
-    delta = pb[1] - pa[1]
-    bound = (abs(delta) + 7) & ~7
-    suffix_a = [w for w in stub_words(a, (pa[1] + 3) & ~3, len(a)) if w]
-    suffix_b = [w for w in stub_words(b, (pb[1] + 3) & ~3, len(b)) if w]
-    prefix_a, prefix_b = stub_words(a, 0, pa[0]), stub_words(b, 0, pb[0])
-    if len(suffix_a) != len(suffix_b) or a[pa[0] & ~3:pa[0]] != b[pb[0] & ~3:pb[0]]:
-        return False, set(), 'zImage decompressor data differs'
-    for wa, wb in zip(prefix_a + suffix_a, prefix_b + suffix_b):
-        moved = wb - wa
-        if moved and (moved * delta <= 0 or abs(moved) > bound):
-            return False, set(), 'zImage decompressor differs beyond relocated addresses'
+    # The decompressor around the compressed kernel is the same code. Only its
+    # known address slots may change, each by exactly the shift of the symbol
+    # it names when the compressed kernel's size changes.
+    if pa[0] != pb[0] or a[pa[0] & ~3:pa[0]] != b[pb[0] & ~3:pb[0]]:
+        return False, set(), 'zImage decompressor differs'
+    la, lb = zimage_layout(a, pa), zimage_layout(b, pb)
+    if not la or not lb or (la.table, la.lc0) != (lb.table, lb.lc0):
+        return False, set(), 'zImage decompressor layout not recognised; raw bytes differ'
+    for o in range(0, pa[0] - 3, 4):
+        if word(a, o) != word(b, o) and not stub_slot(o, a, b, la, lb):
+            return False, set(), f'zImage decompressor differs at 0x{o:x} (not a relocated address slot)'
+    # After the piggy: zero padding to ALIGN(4), the GOT (absolute addresses),
+    # then zero padding to _edata.
+    if a[la.piggy_end:la.got].strip(b'\0') or b[lb.piggy_end:lb.got].strip(b'\0'):
+        return False, set(), 'zImage data after the compressed kernel differs'
+    got_a, got_b = stub_words(a, la.got, la.edata), stub_words(b, lb.got, lb.edata)
+    while got_a and not got_a[-1]:
+        got_a.pop()
+    while got_b and not got_b[-1]:
+        got_b.pop()
+    if len(got_a) != len(got_b) or any(
+            wa != wb and la.shift_to(lb, wa) != wb for wa, wb in zip(got_a, got_b)):
+        return False, set(), 'zImage GOT differs beyond relocated addresses'
     labels = {'kbuild-timestamp'} if (ka or kb) else set()
     return True, labels, 'equal after masking the kernel build timestamp and build id'
 
@@ -377,7 +486,14 @@ def build_json_metadata(path):
     meta = Metadata()
     if path.is_file():
         build = json.loads(path.read_text())
-        for key, value in (build.get('sources') or {}).items():
+        sources = build.get('sources') or {}
+        if not isinstance(sources, dict):
+            raise InputError(f'{path}: sources is not an object')
+        for key, value in sources.items():
+            # Stable and signed dev builds record {name: commit}; unsigned dev
+            # builds (prepare-dev-release.py) {name: {repository, commit}}.
+            if isinstance(value, dict):
+                value = value.get('commit')
             meta.add(key, value)
         meta.add('version', build.get('ota_release'))
     return meta
@@ -631,8 +747,12 @@ def parse_meta(pairs):
     meta = Metadata()
     for pair in pairs or ():
         label, sep, value = pair.partition('=')
-        if not sep or not re.fullmatch(r'[a-z][a-z0-9-]*', label):
+        if not sep:
             raise InputError(f'metadata must be LABEL=VALUE: {pair!r}')
+        if label not in CLI_META_LABELS:
+            raise InputError(f'metadata label {label!r} is not one of {sorted(CLI_META_LABELS)}')
+        if not CLI_META_LABELS[label].fullmatch(value):
+            raise InputError(f'metadata {label}={value!r} is not a valid {label} value')
         meta.add(label, value)
     return meta
 
@@ -661,8 +781,11 @@ def main(argv=None):
                         help='comma-separated targets the change may alter (overrides --pr-body)')
     parser.add_argument('--pr-body', type=Path, help='file with the pull request body (Targets: line)')
     parser.add_argument('--targets-dir', type=Path, default=TARGETS_DIR)
-    parser.add_argument('--base-meta', action='append', metavar='LABEL=VALUE')
-    parser.add_argument('--head-meta', action='append', metavar='LABEL=VALUE')
+    labels = ', '.join(sorted(CLI_META_LABELS))
+    parser.add_argument('--base-meta', action='append', metavar='LABEL=VALUE',
+                        help=f'extra base build metadata; LABEL is one of {labels}')
+    parser.add_argument('--head-meta', action='append', metavar='LABEL=VALUE',
+                        help=f'extra head build metadata; LABEL is one of {labels}')
     parser.add_argument('--json', type=Path, help='write the full result as JSON')
     args = parser.parse_args(argv)
     try:

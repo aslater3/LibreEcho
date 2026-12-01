@@ -30,8 +30,14 @@ Records that only describe these files are not compared: the OTA bundle
 1. Boot header sizes and SHA-1 id, MTK wrapper size: derived from payloads.
 2. Kernel: the `KBUILD_BUILD_TIMESTAMP` string (build.sh takes it from the
    Linux commit time), the built-in initramfs mtimes equal to it, the GNU
-   build id, and decompressor addresses that move by no more than the
-   compressed kernel's size change.
+   build id, and the decompressor's known address slots, each only when it
+   moved by exactly the shift of the symbol it names: `_magic_end` (header
+   0x2c), the `.table` piggy-size entry, the `LC0` and `LC1` words
+   (`__bss_start`, `_end`, `_got_start`, `_got_end`, stack end, `_edata`,
+   headroom, inflated-size offset), `-fpic` GOT-reference literals (checked
+   against their `ldr`/`add rX, pc, rX` pair) and the GOT entries. Any other
+   decompressor word that changes is a difference. A Thumb-2 decompressor or
+   an unknown layout is compared byte for byte.
 3. `ui-manifest.txt`: `source_commit`, `source_diff_sha256`, `source_digest`;
    `file=` digests of files that ship as members and are compared directly.
 4. In any member: the exact Product, Platform, Linux and UI commits, the UI
@@ -74,4 +80,6 @@ build/ci/compare-target-images.py BASE_DIR HEAD_DIR --pr-body body.md --json res
 Exit status 0 passes, 1 reports a target outside the scope that changed, 2
 means the inputs could not be compared. `--base-meta`/`--head-meta
 LABEL=VALUE` add metadata values a build does not record yet, such as
-`ui-source-digest`.
+`ui-source-digest`. LABEL is one of `product`, `platform`, `linux`, `ui` (a
+40-hex commit), `ui-source-digest` (64 hex) or `version` (`X.Y.Z`); any other
+label or value shape is an input error.

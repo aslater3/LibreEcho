@@ -49,19 +49,35 @@ def vmlinux(timestamp=TS_A, code=b'kernel code'):
     return b'\0' * 64 + code + b'\0' + banner + b'\n\0' + note + builtin_initramfs + b'\0' * 32
 
 
-def zimage(kernel=None):
-    """ARM zImage shape: decompressor, gzip piggy, address table after it."""
+def zimage(kernel=None, level=9, stray_address_at=None):
+    """ARM zImage laid out like arch/arm/boot/compressed/vmlinux.lds:
+    header, LC0/LC1, a -fpic GOT reference, .table, gzip piggy, GOT, _edata."""
     kernel = kernel if kernel is not None else vmlinux()
-    prefix = bytearray(0x80)
-    struct.pack_into('<I', prefix, 0x24, cti.ZIMAGE_MAGIC)
-    piggy = gzip.compress(kernel, 9, mtime=0)
-    piggy_end = len(prefix) + len(piggy)
-    struct.pack_into('<I', prefix, 0x40, 0x4e0000 + piggy_end)  # e.g. input_data_end
-    body = bytes(prefix) + piggy
-    body += bytes(-len(body) % 4)
-    table = struct.pack('<4I', 0x4e0000 + piggy_end + 0x10, 0x65d9, 0x4e0000 + piggy_end + 0x20, 0)
-    image = bytearray(body + table)
-    struct.pack_into('<II', image, 0x28, 0, len(image))
+    piggy = gzip.compress(kernel, level, mtime=0)
+    start = 0x400
+    end = start + len(piggy)                      # input_data_end
+    got = (end + 3) & ~3                          # _GLOBAL_OFFSET_TABLE_
+    got_start = got + 12                          # after .got.plt
+    edata = (got_start + 4 * 4 + 1 + 7) & ~7      # .got, BYTE(0), ALIGN(8)
+    bss_end = edata + 0x18                        # _end
+    stack_end = ((bss_end + 7) & ~7) + 0x1000
+    image = bytearray(edata)
+    struct.pack_into('<III', image, 0x24, cti.ZIMAGE_MAGIC, 0, edata)
+    struct.pack_into('<II', image, 0x30, 0x04030201, 0x45454545)
+    struct.pack_into('<I', image, 0x38, 0x300)    # _magic_table
+    struct.pack_into('<I', image, 0x80, 0xE3A00000)  # stub code: mov r0, #0
+    # ldr r4, [pc, #0x78] -> literal at 0x280; add r4, pc, r4 at 0x208.
+    struct.pack_into('<II', image, 0x200, 0xE59F4078, 0xE1A00000)
+    struct.pack_into('<I', image, 0x208, 0xE08F4004)
+    struct.pack_into('<I', image, 0x280, got_start - (0x208 + 8))
+    struct.pack_into('<5I', image, 0x29c, 0x29c, edata, bss_end, got_start, got_start + 16)
+    struct.pack_into('<4I', image, 0x2b0, stack_end - 0x2b0, edata - 0x2b0,
+                     bss_end - 0xdc + 16384 + 1024 * 1024, (end - 4) - 0x2bc)
+    struct.pack_into('<7I', image, 0x300, 6, cti.ZIMAGE_TABLE_MAGIC, end - 4, 0x83200, 0x8000, 0x10000, 0)
+    if stray_address_at is not None:  # an address-like word in code: not a slot
+        struct.pack_into('<I', image, stray_address_at, end)
+    image[start:end] = piggy
+    struct.pack_into('<4I', image, got_start, end, start, edata + 4, bss_end - 4)
     return bytes(image)
 
 
@@ -134,16 +150,26 @@ def feature_manifest(fid, files):
 FEATURE_FILES = {'usr/local/sbin/libreecho-ttsd': {'mode': '0755', 'sha256': '2' * 64, 'size': 10}}
 
 
-def write_flat(root, targets, sources=None, version='0.15.0', features=None):
+REPOSITORIES = {'product': 'LibreEcho', 'platform': 'LibreEcho-Platform',
+                'linux': 'LibreEcho-Linux', 'ui': 'LibreEcho-UI'}
+
+
+def dev_release_sources(sources):
+    """build.json 'sources' as prepare-dev-release.py writes it for unsigned dev builds."""
+    return {name: {'repository': f'https://github.com/aslater3/{REPOSITORIES[name]}', 'commit': commit}
+            for name, commit in sources.items()}
+
+
+def write_flat(root, targets, sources=None, version='0.15.0', features=None, dev_release=False):
     """Flat release asset set; targets: {target: boot image bytes}."""
     root.mkdir(parents=True, exist_ok=True)
+    sources = sources or {'product': '1' * 40, 'platform': '2' * 40, 'linux': '3' * 40, 'ui': UI_A}
     for target, image in targets.items():
         prefix = f'libreecho-{SLUGS[target]}-build-1234567-{"0" * 16}-{"1" * 16}'
         (root / f'{prefix}-boot.img').write_bytes(image)
         (root / f'{prefix}-build.json').write_text(json.dumps(
             {'board': target, 'ota_release': version,
-             'sources': sources or {'product': '1' * 40, 'platform': '2' * 40,
-                                    'linux': '3' * 40, 'ui': UI_A}}))
+             'sources': dev_release_sources(sources) if dev_release else sources}))
         for fid, manifest in (features or {'tts': feature_manifest('tts', FEATURE_FILES)}).items():
             (root / f'{prefix}-{fid}.manifest.json').write_text(json.dumps(manifest))
     return root
@@ -196,6 +222,58 @@ class KernelNormalisationTests(unittest.TestCase):
         equal, _, detail = cti.compare_zimage(a, bytes(b))
         self.assertFalse(equal)
         self.assertIn('decompressor', detail)
+
+    def test_known_slots_are_the_only_moved_words(self):
+        """The slots a 6.18 arm32 rebuild moved (LC0, LC1, .table, GOT refs, header)."""
+        a, b = zimage(vmlinux(TS_A), level=9), zimage(vmlinux(TS_A), level=1)
+        self.assertNotEqual(len(a), len(b))
+        pa, pb = cti.gzip_stream(a), cti.gzip_stream(b)
+        la, lb = cti.zimage_layout(a, pa), cti.zimage_layout(b, pb)
+        moved = {o: cti.stub_slot(o, a, b, la, lb) for o in range(0, pa[0] - 3, 4)
+                 if cti.word(a, o) != cti.word(b, o)}
+        self.assertEqual(moved, {0x2c: '_magic_end', 0x280: 'GOT reference',
+                                 0x2a0: 'LC0', 0x2a4: 'LC0', 0x2a8: 'LC0', 0x2ac: 'LC0',
+                                 0x2b0: 'LC1 stack', 0x2b4: 'LC1 edata', 0x2b8: 'headroom',
+                                 0x2bc: 'inflated size', 0x308: 'table piggy size'})
+        self.assertTrue(cti.compare_zimage(a, b)[0])
+
+    def test_compressed_size_change_moves_only_the_address_slots(self):
+        a, b = zimage(vmlinux(TS_A), level=9), zimage(vmlinux(TS_B), level=1)
+        equal, labels, detail = cti.compare_zimage(a, b)
+        self.assertTrue(equal, detail)
+        self.assertEqual(labels, {'kbuild-timestamp'})
+
+    def test_address_word_outside_the_known_slots_is_reported(self):
+        # Moves by exactly the size change, but sits in stub code, not a slot.
+        a = zimage(vmlinux(TS_A), level=9, stray_address_at=0x84)
+        b = zimage(vmlinux(TS_A), level=1, stray_address_at=0x84)
+        equal, _, detail = cti.compare_zimage(a, b)
+        self.assertFalse(equal)
+        self.assertIn('decompressor differs at 0x84', detail)
+
+    def test_slot_moved_by_the_wrong_amount_is_reported(self):
+        a = zimage(vmlinux(TS_A), level=9)
+        b = zimage(vmlinux(TS_A), level=1)
+        for offset in (0x280, 0x2a8, 0x2bc, 0x308):
+            tampered = bytearray(b)
+            struct.pack_into('<I', tampered, offset, cti.word(b, offset) + 8)
+            equal, _, detail = cti.compare_zimage(a, bytes(tampered))
+            self.assertFalse(equal, hex(offset))
+            self.assertIn(f'0x{offset:x}', detail)
+        # A literal no add rX, pc, rX uses is not a GOT reference.
+        a_bare, b_bare = bytearray(a), bytearray(b)
+        struct.pack_into('<I', a_bare, 0x208, 0xE1A00000)
+        struct.pack_into('<I', b_bare, 0x208, 0xE1A00000)
+        self.assertFalse(cti.compare_zimage(bytes(a_bare), bytes(b_bare))[0])
+
+    def test_got_entry_moved_by_the_wrong_amount_is_reported(self):
+        a = zimage(vmlinux(TS_A), level=9)
+        b = bytearray(zimage(vmlinux(TS_A), level=1))
+        got_start = cti.word(b, 0x2a8)
+        struct.pack_into('<I', b, got_start + 8, cti.word(b, got_start + 8) + 4)
+        equal, _, detail = cti.compare_zimage(a, bytes(b))
+        self.assertFalse(equal)
+        self.assertIn('GOT', detail)
 
     def test_version_mask_matches_whole_versions_only(self):
         meta = cti.Metadata()
@@ -252,6 +330,33 @@ class CompareBuildTests(unittest.TestCase):
         code, out, _ = run(*dirs)
         self.assertEqual(code, 1, out)
         self.assertIn('DIFFERS  initramfs:usr/local/sbin/libreecho-web: content differs', out)
+
+    def test_dev_release_nested_sources(self):
+        """prepare-dev-release.py records {name: {repository, commit}}."""
+        base = {'radar_puffin': boot(rootfs('radar_puffin'))}
+        head = {'radar_puffin': boot(rootfs('radar_puffin', ui=UI_B, digest=DIGEST_B))}
+        sources = {'product': '9' * 40, 'platform': '2' * 40, 'linux': '3' * 40, 'ui': UI_B}
+        base_dir = write_flat(self.root / 'base', base, dev_release=True)
+        head_dir = write_flat(self.root / 'head', head, sources=sources, dev_release=True)
+        meta = cti.build_json_metadata(next(head_dir.glob('*-build.json')))
+        self.assertEqual(meta.values['ui'], {UI_B})
+        self.assertEqual(meta.values['product'], {'9' * 40})
+        code, out, err = run(base_dir, head_dir, '--base-meta', f'ui-source-digest={DIGEST_A}',
+                             '--head-meta', f'ui-source-digest={DIGEST_B}')
+        self.assertEqual(code, 0, out + err)
+        self.assertIn('libreecho-web: equal after masking metadata '
+                      '[elf-build-id, ui, ui-source-digest]', out)
+
+    def test_cli_metadata_labels_are_an_allowlist(self):
+        images = {'biscuit': boot(rootfs('biscuit'))}
+        dirs = self.pair(images, images)
+        for pair in ('anything=' + 'a' * 40, 'build-head=' + 'a' * 40, 'ui=' + 'a' * 12,
+                     'ui-source-digest=' + 'a' * 40, 'version=0.15', 'ui'):
+            code, _, err = run(*dirs, '--head-meta', pair)
+            self.assertEqual(code, 2, pair)
+            self.assertIn('ERROR: metadata', err)
+        code, out, _ = run(*dirs, '--head-meta', 'ui=' + 'a' * 40, '--base-meta', 'version=0.15.0')
+        self.assertEqual(code, 0, out)
 
     def test_version_bump_is_metadata(self):
         base = {'biscuit': boot(rootfs('biscuit', version='0.15.0'))}
