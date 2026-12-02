@@ -153,7 +153,9 @@ FAMILY_FIELDS = {"soc", "kernel_arch", "userspace_arch", "targets", "enabled"}
 
 def check_families(families, descriptors):
     """Registry-wide rules: every known target is listed by exactly one family,
-    and each descriptor's build_family, soc and arch agree with that family."""
+    and each descriptor's soc and arch agree with that family.  Membership
+    lives only in the registry, so descriptors (and the image's recorded
+    descriptor digest) do not change when families are added."""
     owner = {}
     for family, spec in families.items():
         for target in spec["targets"]:
@@ -169,12 +171,11 @@ def check_families(families, descriptors):
 
 
 def check_descriptor_family(value, families, target):
-    family = value.get("build_family")
-    spec = families.get(family)
-    if spec is None:
-        raise ValueError(f"{target}: unknown build family")
-    if target not in spec["targets"]:
-        raise ValueError(f"{target}: build family {family} does not list it")
+    owners = [name for name, spec in families.items() if target in spec["targets"]]
+    if len(owners) != 1:
+        raise ValueError(f"{target}: must be listed by exactly one build family")
+    family = owners[0]
+    spec = families[family]
     if value.get("soc") != spec["soc"] or value.get("arch") != spec["userspace_arch"]:
         raise ValueError(f"{target}: soc or arch does not match build family {family}")
 
@@ -211,7 +212,12 @@ def load_families():
 
 
 def family_of(target="radar_puffin"):
-    return load_target(target)["build_family"]
+    if target not in KNOWN_TARGETS:
+        raise ValueError(f"unknown target: {target}")
+    for name, spec in load_families().items():
+        if target in spec["targets"]:
+            return name
+    raise ValueError(f"{target} is in no build family")
 
 
 def targets_of(family):

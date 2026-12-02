@@ -32,10 +32,13 @@ class BuildFamilyRegistryTests(unittest.TestCase):
     def test_registry_lists_expected_families(self):
         self.assertEqual(fam.load_families(), EXPECTED)
 
-    def test_schema_enum_matches_registry(self):
+    def test_descriptors_carry_no_family_field(self):
+        # Membership lives only in the registry: descriptor digests, which the
+        # image records, stay unchanged when families change.
         schema = json.loads((ROOT / 'release/target.schema.json').read_text())
-        self.assertEqual(sorted(schema['properties']['build_family']['enum']), sorted(EXPECTED))
-        self.assertIn('build_family', schema['required'])
+        self.assertNotIn('build_family', schema['properties'])
+        for target, descriptor in raw_descriptors().items():
+            self.assertNotIn('build_family', descriptor, target)
 
     def test_every_target_resolves_to_one_family(self):
         for target in reg.KNOWN_TARGETS:
@@ -45,12 +48,12 @@ class BuildFamilyRegistryTests(unittest.TestCase):
         self.assertEqual(fam.families_for('biscuit,radar_puffin'), {'mt8163-arm32': ['biscuit', 'radar_puffin']})
         with self.assertRaises(ValueError): fam.targets_of('mt9999-arm64')
 
-    def test_wrong_family_refused(self):
-        for family in ('mt8167-arm64', 'mt9999-arm32', ''):
-            changed = copy.deepcopy(reg.load_target())
-            changed['build_family'] = family
-            with self.subTest(family=family), self.assertRaises(ValueError):
-                reg.validate_descriptor(changed)
+    def test_target_moved_to_wrong_family_refused(self):
+        families = copy.deepcopy(EXPECTED)
+        families['mt8163-arm32']['targets'] = ['biscuit']
+        families['mt8167-arm64']['targets'] = ['radar_puffin']
+        with self.assertRaises(ValueError):
+            fam.check_families(families, raw_descriptors())
 
     def test_family_soc_or_arch_must_match_descriptor(self):
         families = copy.deepcopy(EXPECTED)

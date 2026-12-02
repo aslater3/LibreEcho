@@ -4,7 +4,6 @@
   "type": "object",
   "required": [
     "schema",
-    "build_family",
     "soc",
     "arch",
     "layout_profiles",
@@ -21,12 +20,6 @@
   "properties": {
     "schema": {
       "const": "libreecho-target-v1"
-    },
-    "build_family": {
-      "enum": [
-        "mt8163-arm32",
-        "mt8167-arm64"
-      ]
     },
     "soc": {
       "const": "mt8163"
