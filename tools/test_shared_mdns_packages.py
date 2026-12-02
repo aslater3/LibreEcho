@@ -161,7 +161,8 @@ class AcquiredPackageProvenance(unittest.TestCase):
         self.assertEqual(
             runtime.pool_url(record),
             'https://ports.ubuntu.com/ubuntu-ports/pool/main/a/audit/'
-            'libaudit1_1%3a3.1.2-2.1build1.1_armhf.deb')
+            'libaudit1_3.1.2-2.1build1.1_armhf.deb')
+        self.assertNotIn('%3a', runtime.pool_url(record))
         self.assertEqual(
             runtime.pool_url(present),
             'https://archive.ubuntu.com/ubuntu/pool/main/a/adduser/'
@@ -194,6 +195,29 @@ class AcquiredPackageProvenance(unittest.TestCase):
                 runtime.fetch_missing(
                     archives, [record],
                     opener=lambda url: (_ for _ in ()).throw(OSError('offline')))
+
+    def test_pool_url_drops_the_epoch_from_the_pool_file_name(self):
+        runtime = runtime_module()
+        epoch_records = [
+            ({'file': 'libcap2_1%3a2.66-5ubuntu2.4_armhf.deb', 'package': 'libcap2',
+              'version': '1:2.66-5ubuntu2.4', 'architecture': 'armhf', 'source': 'libcap2'},
+             'https://ports.ubuntu.com/ubuntu-ports/pool/main/libc/libcap2/'
+             'libcap2_2.66-5ubuntu2.4_armhf.deb'),
+            ({'file': 'libaudit-common_1%3a3.1.2-2.1build1.1_all.deb',
+              'package': 'libaudit-common', 'version': '1:3.1.2-2.1build1.1',
+              'architecture': 'all', 'source': 'audit'},
+             'https://archive.ubuntu.com/ubuntu/pool/main/a/audit/'
+             'libaudit-common_3.1.2-2.1build1.1_all.deb'),
+        ]
+        for record, expected in epoch_records:
+            url = runtime.pool_url(record)
+            self.assertNotIn('%3a', url)
+            self.assertEqual(url, expected)
+        plain = {'file': 'adduser_3.137ubuntu1_all.deb', 'package': 'adduser',
+                 'version': '3.137ubuntu1', 'architecture': 'all', 'source': 'adduser'}
+        self.assertEqual(
+            runtime.pool_url(plain),
+            'https://archive.ubuntu.com/ubuntu/pool/main/a/adduser/adduser_3.137ubuntu1_all.deb')
 
     def test_archive_verification_fails_closed(self):
         module = runtime_module()

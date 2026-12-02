@@ -105,14 +105,16 @@ def pool_prefix(source):
 
 
 def pool_url(record):
-    """The package's canonical pool URL, epoch percent-encoded as the pool is.
+    """The package's canonical pool URL.
 
-    Architecture-independent packages live on archive.ubuntu.com; the ARMHF
-    packages live on ports.ubuntu.com.
+    Ubuntu pool file names never carry the epoch, so the name is built from
+    ``launchpad_name`` (the version without the epoch) rather than from the
+    percent-encoded local ``record['file']``.  Architecture-independent packages
+    live on archive.ubuntu.com; the ARMHF packages live on ports.ubuntu.com.
     """
     base = ARCHIVE_POOL if record['architecture'] == 'all' else PORTS_POOL
     return '%s/pool/main/%s/%s/%s' % (
-        base, pool_prefix(record['source']), record['source'], record['file'])
+        base, pool_prefix(record['source']), record['source'], launchpad_name(record))
 
 
 def fetch_urls(record):
