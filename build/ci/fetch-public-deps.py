@@ -175,6 +175,12 @@ def load(path: Path) -> dict:
         for key in ("url", "sha256", "kind", "license", "redistribution"):
             if not isinstance(item.get(key), str):
                 raise ValueError(f"missing input field: {key}")
+        mirrors = item.get("mirror_urls", [])
+        if not isinstance(mirrors, list) or not all(
+            isinstance(mirror, str) and mirror.startswith("https://")
+            for mirror in mirrors
+        ):
+            raise ValueError(f"input has an unfetchable mirror: {item['name']}")
         if item["kind"] == "source-git":
             if not item["url"].startswith("https://"):
                 raise ValueError(f"source-git input is not fetchable: {item['name']}")
@@ -182,12 +188,6 @@ def load(path: Path) -> dict:
                 raise ValueError(f"source-git input is not pinned: {item['name']}")
             if item["redistribution"] != "source-git-pinned":
                 raise ValueError(f"source-git input has invalid redistribution: {item['name']}")
-            mirrors = item.get("mirror_urls", [])
-            if not isinstance(mirrors, list) or not all(
-                isinstance(mirror, str) and mirror.startswith("https://")
-                for mirror in mirrors
-            ):
-                raise ValueError(f"source-git input has an unfetchable mirror: {item['name']}")
         if item["name"].startswith(SENDSPIN_PREFIX):
             # Sendspin is staged from immutable, hash-verified archives, not from
             # moving git refs: every sendspin source (and each of its transitive
@@ -393,11 +393,22 @@ def fetch(
 ) -> Path:
     if record["redistribution"] != "cleared":
         raise ValueError(f"input is not cleared: {record['name']}")
-    download_verified(
-        record["url"], record["sha256"], destination,
-        archive_dir=archive_dir, commit=commit,
-    )
-    return destination
+    # The declared digest is the identity: a mirror that serves the same bytes
+    # is the same archive, and download_verified refuses anything else.  Only a
+    # transport failure or a digest mismatch moves on to the next URL.
+    urls = [record["url"]] if archive_dir is not None else [
+        record["url"], *record.get("mirror_urls", [])]
+    failures = []
+    for url in urls:
+        try:
+            download_verified(
+                url, record["sha256"], destination,
+                archive_dir=archive_dir, commit=commit,
+            )
+            return destination
+        except (subprocess.CalledProcessError, ValueError, OSError) as error:
+            failures.append(f"{url}: {error}")
+    raise ValueError(f"cannot fetch {record['name']}: " + "; ".join(failures))
 
 
 def fetch_archive(
