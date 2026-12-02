@@ -167,6 +167,54 @@ class PublicInputTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 module.load(path)
 
+    def test_busybox_declares_a_byte_identical_mirror(self):
+        data = module.load(ROOT / "build/inputs/public-inputs.json")
+        record = next(item for item in data["inputs"] if item["name"] == "busybox")
+        self.assertEqual(record["mirror_urls"],
+                         ["https://sources.buildroot.net/busybox/busybox-1.37.0.tar.bz2"])
+
+    def test_archive_fetch_falls_back_to_a_mirror_with_the_same_digest(self):
+        payload = b"archive bytes"
+        import hashlib
+        record = {
+            "name": "x", "url": "https://primary.invalid/x.tar.bz2",
+            "mirror_urls": ["https://wrong.invalid/x.tar.bz2",
+                            "https://mirror.invalid/x.tar.bz2"],
+            "sha256": hashlib.sha256(payload).hexdigest(),
+            "redistribution": "cleared",
+        }
+        tried = []
+
+        def fake_download(url, destination, *, timeout=None):
+            tried.append(url)
+            if url == record["url"]:
+                raise subprocess.CalledProcessError(28, ["curl", url])
+            destination.write_bytes(b"other bytes" if "wrong" in url else payload)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "x.tar.bz2"
+            with mock.patch.object(module, "download_to", side_effect=fake_download):
+                module.fetch(record, out)
+            self.assertEqual(out.read_bytes(), payload)
+        self.assertEqual(tried, [record["url"], *record["mirror_urls"]])
+
+    def test_archive_fetch_fails_when_no_url_serves_the_digest(self):
+        record = {
+            "name": "x", "url": "https://primary.invalid/x.tar.bz2",
+            "mirror_urls": ["https://mirror.invalid/x.tar.bz2"],
+            "sha256": "0" * 64, "redistribution": "cleared",
+        }
+
+        def fake_download(url, destination, *, timeout=None):
+            destination.write_bytes(b"not the pinned archive")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "x.tar.bz2"
+            with mock.patch.object(module, "download_to", side_effect=fake_download):
+                with self.assertRaises(ValueError):
+                    module.fetch(record, out)
+            self.assertFalse(out.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
