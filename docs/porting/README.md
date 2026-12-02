@@ -12,15 +12,92 @@ where your model stands. Being able to unlock a model is only the start.
 
 ## Scope: which models this guide covers
 
-Today every target is an **MT8163, ARM32** board. The Product target schema
-pins `soc: mt8163`, `arch: arm32`, one kernel defconfig and one tools profile,
-so this guide covers models on the same chip: the Echo Plus 1st Gen (`sonar`),
-Echo Spot 1st Gen (`rook`), Echo Show 5 1st Gen (`checkers`) and similar.
+The shipping targets, `radar_puffin` and `biscuit`, are **MT8163, ARM32**
+boards in one build family. A model on the same chip joins that family: the
+Echo Plus 1st Gen (`sonar`), Echo Spot 1st Gen (`rook`), Echo Show 5 1st Gen
+(`checkers`) and similar.
 
-A model on another SoC (MT8516 for the Echo Dot 3rd Gen, Echo 3rd Gen, Echo
-Plus 2nd Gen, Echo Studio) needs a kernel platform port, a new tools profile and
-a schema change before any of the steps below apply. Open a product issue to
-plan that first.
+A model on another SoC needs a kernel platform port, a new tools profile and a
+new **build family** before the steps below apply. MT8516 models include the
+Echo Dot 3rd Gen, Echo 3rd Gen, Echo Plus 2nd Gen and Echo Studio. The Echo Plus
+2nd Gen (`lidar`, MT8167, ARM64 kernel with ARM32 userspace) is the first such
+port; aslater3/LibreEcho#394 tracks it.
+
+## Adding a new model: the process
+
+Several models are in the pipeline. Every new model follows the same path. The
+rules below apply from the third target on, and they win over anything later in
+this guide that assumes MT8163.
+
+**1. Open a product issue first.** Name the model, codename, SoC and
+architecture. Record the hardware facts sheet below, how the unit is unlocked
+and how it is recovered. All the PRs for the model link this issue.
+
+**2. Choose its build family.** A build family is a set of targets that share
+one kernel build, one toolchain and one CI pipeline. The families are listed in
+`release/build-families.json`, which lists each family's targets. Descriptors
+carry no family field, so adding a family never changes another product's
+descriptor or image.
+- **Same SoC and architecture as an existing family:** the model joins that
+  family. Its kernel is the family's kernel with its own DTS. It builds and
+  publishes with the family.
+- **Anything else:** the model starts a new family. The family gets its own
+  kernel defconfig, Platform tools profile, cross toolchain, CI leg, caches and
+  per-family release assets. It never shares a CI job with another family. A
+  failure in a new family never blocks or changes another family's build or
+  publishing. The design is in
+  aslater3/LibreEcho#424 (`docs/release/per-family-builds.md`).
+
+**3. Keep products isolated.** Follow the
+[product isolation](#product-isolation-one-products-code-ships-only-in-its-own-image)
+rule below. Code, scripts, data and firmware that only the new model needs are
+built only into its own image. Each PR body carries a `Targets:` line naming the
+products it may change. CI checks that every other product's image stays
+byte-identical, apart from build metadata, using `build/ci/compare-target-images.py`.
+
+**4. Ship no Amazon code or binaries.** LibreEcho does not host, link or
+redistribute Amazon firmware.
+- **Boot images:** a generated boot header and only our own source-built DTB.
+  Never the stock DTB collection or a stock boot header.
+- **Stock firmware a feature needs** (Wi-Fi, Bluetooth, radio): copy it from the
+  owner's own unit at install or boot time, the way `libreecho-vendor-import`
+  does for MT8163.
+- **Boot-chain stages built from stock bootloaders** (for example Kaeru or
+  Koboreru): build them on the owner's machine, from the owner's own backup.
+  Never distribute them.
+- **A stock component the unit does not carry:** the owner supplies it
+  themselves. The installer checks it against a pinned SHA-256. Our docs never
+  say where to get it.
+- **Audio tuning:** fit our own coefficients from measurements, as we did for
+  radar. Never copy them from Amazon firmware.
+
+**5. Stay experimental until accepted.** The descriptor starts at
+`"hardware_accepted": false`. While it is false, no installer offers the model
+by default; the CLI needs `--accept-unaccepted-target`. Its family publishes no
+dev or stable release. Owners test it from signed sandbox build artifacts
+only.
+
+**6. Open the pull requests in order.** See [Step 6](#step-6-open-the-pull-requests).
+- Shared fixes found during the port go in their own small PRs, each with
+  hardware evidence on every product they change.
+- The new model's PRs follow the shared fixes and must leave the other products
+  byte-identical.
+- PRs target the open feature release branch (`release/X.Y.0`), never `main`.
+
+**7. Pass hardware acceptance.** Work through the [acceptance
+checklist](#acceptance-checklist) on the exact build. Then repeat the install
+from stock to running image on **a second unit owned by someone else**,
+following the model's install guide and recording the evidence on the product
+issue. The maintainer then flips `hardware_accepted` to `true` in a small
+follow-up PR. From then on the family publishes dev and stable releases, and
+the installers offer the model.
+
+**8. Releases.** Every family publishes in the one product release per
+version, under product-neutral tags (`libreecho-vX.Y.Z`; dev builds
+`libreecho-build-…`). Each family has its own asset set and manifest. Assets
+keep the `libreecho-<slug>-` prefix. A version that does not rebuild a family
+carries that family's previous signed OTA forward unchanged, so one model's fix
+never forces a rebuild or re-test of the others.
 
 ## Safety first
 
@@ -96,6 +173,54 @@ bass_makeup_db=2.50
 
 Code that has to behave differently per model reads these files. Never pick a
 target from a device serial prefix, a hostname or a guess from the hardware.
+
+## Product isolation: one product's code ships only in its own image
+
+`radar_puffin` and `biscuit` are nearly the same board, so they share one image
+layout and differ mostly in data. A new model will not be that close. From the
+third target on, every target is its own product, and this rule applies:
+
+1. **Code, scripts, data and firmware that only one product needs are built and
+   packaged only into that product's image.** Another product's image does not
+   contain them, not even behind a check. A runtime `if target_id = …` branch
+   in shared code is not isolation: the branch still ships to every product, and
+   a wrong check or a refactor around it changes the others.
+2. **Where per-product code goes:**
+   - **Kernel (LibreEcho-Linux).** The product's drivers are enabled only in its
+     defconfig, and its board lives in its own DTS. If a driver is shared with
+     another product, the new behaviour is switched on by a compatible string or
+     property that only the new product's DTS sets. Without it, the driver
+     behaves exactly as before.
+   - **Platform (LibreEcho-Platform).** Per-product scripts, services and
+     configuration live in the product's tools profile, or in a per-target
+     overlay that only its image build copies in. Shared init scripts call named
+     hook points that do nothing when the hook is absent. Per-product tables,
+     such as the boot-control partition layout and vendor-import specs, are
+     selected when the image is built.
+   - **UI (LibreEcho-UI).** Per-product daemon code lives in per-product source
+     files compiled only for that product (`TARGET=<target_id>`). Differences
+     that are only data go in the per-target profile files Platform renders,
+     such as `/etc/libreecho/audio-profile`, not in code. Examples are channel
+     counts, mixer names, gains and LED geometry.
+   - **Product (this repository).** Per-product build steps and inputs, such as
+     a cross toolchain or firmware inputs, run only when that product is among
+     the selected targets.
+3. **A change for one product leaves every other product's image
+   byte-identical, apart from build metadata.** Build metadata means versions,
+   source IDs and provenance records. Show this in the pull request. A change
+   meant to affect several products is a shared fix in its own pull request,
+   with hardware evidence on each product it changes.
+4. **Adding the switch is itself a shared change.** A new DT property or
+   compatible check in a shared driver, or a new hook call in a shared init
+   script, still changes the bytes of every product's image: `radar_puffin` and
+   `biscuit` share one zImage, and every product runs the shared init scripts.
+   So the first change that adds such a switch is a shared pull request
+   (`Targets: all`) with hardware evidence on each existing product. Only the
+   product's own changes after it (its DTS setting the property, its hook
+   script) leave the other images byte-identical.
+
+Existing runtime checks between `radar_puffin` and `biscuit` stay until that
+code is next changed. New code follows the rule.
 
 ## Step 1: choose the identifiers
 
@@ -348,11 +473,18 @@ the flag, and the browser installer refuses to install a build whose metadata
 says `false`. Only the maintainer flips it to `true`, after the acceptance
 checklist below.
 
+Then list the target under its build family in `release/build-families.json`,
+for example `"mt8163-arm32"`. The family's SoC and architecture must match the
+descriptor's; a target listed by no family or by two fails validation. A model on a new SoC or architecture adds a new family there
+first (see [the process](#adding-a-new-model-the-process)).
+
 Then add the target to:
 
 | File | What to add |
 |---|---|
+| `release/build-families.json` | the target, under its family (or a new family entry) |
 | `release/target.schema.json` | the new `target_id`, `release_slug`, fastboot product and `hw_profile` enums, plus an `allOf` identity block like the `biscuit` one |
+| `release/build-families.json` | the target in its `targets` list of the family whose `soc` and `userspace_arch` match the descriptor (a target in no family or two families fails validation; descriptors carry no family field, so adding a family never changes another product's descriptor digest) |
 | `build/ci/target_registry.py` | `KNOWN_TARGETS` and the expected `(slug, products, hw_profile)` identity |
 | `build/ci/validate-targets.py`, `build/build.sh` | the default and usage target lists |
 | `.github/workflows/build-release.yml`, `.github/workflows/publish-release.yml` | the `targets` input description and the target choice list |
@@ -380,9 +512,15 @@ after that.
 Product host checks:
 
 ```sh
-python3 build/ci/validate-targets.py --targets radar_puffin,biscuit,<target_id>
+python3 build/ci/validate-targets.py --targets radar_puffin,biscuit
+python3 build/ci/validate-targets.py --targets <target_id>
 python3 -B -m unittest tools.test_initial_installer_publication tools.test_fastbrick_gate
 ```
+
+One build run compiles a single kernel, so a dispatch target list must share
+arch, defconfig and DTB; `validate-targets.py` refuses a set that differs and
+names the conflicting targets and fields. A target with a different kernel
+gets its own run.
 
 The full set of maintained Product suites is listed in the `Run maintained
 Product pipeline suites` step of `build-release.yml`. They need PyNaCl and a
@@ -407,6 +545,20 @@ Commit title, changed files, exact test evidence with host and hardware results
 kept apart, `Release impact:` and `Release note:`. Never put device serials, MAC
 addresses or Wi-Fi details in a PR.
 
+Every PR also carries a `Targets:` line listing the products it may change,
+for example `Targets: lidar`. A shared fix uses `Targets: all` and carries
+hardware evidence for each existing product. A PR without the line may change
+no product. Shared fixes found during a port go in their own PRs, ahead of the
+new model's PRs.
+
+A model on a new build family also needs:
+
+6. LibreEcho (this repository): the family entry in `release/build-families.json`,
+   plus its CI leg in the per-family pipeline (a workflow change that the
+   maintainer merges).
+7. LibreEcho-Linux: the family's kernel lane in `libreecho/targets.json` and
+   CI. Never rename or extend an existing family's job.
+
 ## Acceptance checklist
 
 A model is supported when every item below has evidence recorded on the
@@ -418,7 +570,9 @@ product issue for the exact build tested. Until then its descriptor stays at
 - [ ] Kernel: `test_targets.py`, `validate_targets.py` and `run_contract_tests.py` pass; CI builds the target's kernel lane.
 - [ ] Platform: `test_multi_target` and `test_recovery_image_tools` pass; the image verifier accepts the target's image, DTB and identity files.
 - [ ] Product: `validate-targets.py` prints the new target and digest; the maintained suites pass.
-- [ ] A combined build packages the new target next to the existing ones, and the existing targets' outputs are unchanged.
+- [ ] A combined build packages the new target next to the existing ones, and the existing targets' images are byte-identical apart from build metadata ([product isolation](#product-isolation-one-products-code-ships-only-in-its-own-image)).
+
+- [ ] The image contains no Amazon code or binaries. Stock firmware is imported from the owner's unit at run time, and any owner-supplied component is checked against its pinned digest.
 
 **Install**
 
@@ -442,6 +596,10 @@ product issue for the exact build tested. Until then its descriptor stays at
 
 - [ ] After the first release, a signed OTA to a newer build of the **same** target installs, boots and confirms.
 - [ ] A failed or unconfirmed update rolls back to the previous slot.
+
+**Second unit**
+
+- [ ] Someone other than the porter installs the build, from stock to running image, on their own unit using the install guide. The evidence is recorded on the product issue.
 
 **Docs**
 

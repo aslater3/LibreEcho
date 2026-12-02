@@ -10,6 +10,19 @@
 For changes spanning repositories, open a product issue here and link the
 component pull requests.
 
+## One product's code ships only in its own image
+
+Code, scripts, data and firmware that only one product (target) needs are built
+and packaged only into that product's image. They are not shipped to the other
+products behind a runtime `target_id` check. A pull request for one product
+leaves every other product's image byte-identical, apart from build metadata.
+Shared kernel drivers take per-product behaviour from that product's device
+tree. Adding that switch (a new DT property check in a shared driver, or a new
+hook call in a shared init script) still changes every product's bytes, so the
+first such change is a shared pull request (`Targets: all`) with hardware
+evidence on each existing product. The [porting guide](docs/porting/README.md#product-isolation-one-products-code-ships-only-in-its-own-image)
+says where per-product code goes in each repository.
+
 ## Development build promotion
 
 Pushes to `main` or `release/**` produce unsigned sandbox artifacts retained for

@@ -10,6 +10,11 @@ from pathlib import Path
 ROOT = Path(__file__).parents[2]
 CACHE = ROOT / "build/component-cache.py"
 
+# Hosted runners occasionally stall a trivial ar/cc call past 10 s; the
+# budget bounds a hang without failing on a slow runner.
+SUBPROCESS_TIMEOUT = 60
+
+
 class ComponentCacheTests(unittest.TestCase):
     def key(self, tree: Path) -> str:
         return subprocess.check_output(
@@ -62,7 +67,7 @@ class WakeDependencyClosureTests(unittest.TestCase):
         for name in self.DEPENDENCIES:
             path = source / "_deps" / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["ar", "rcs", str(path)], check=True, timeout=10)
+            subprocess.run(["ar", "rcs", str(path)], check=True, timeout=SUBPROCESS_TIMEOUT)
 
     def test_cached_pinned_ort_dependencies_can_be_linked_without_nsync(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -74,9 +79,9 @@ class WakeDependencyClosureTests(unittest.TestCase):
             (root / "main.c").write_text(
                 "int dependency_probe(void); int main(void) { return dependency_probe() != 42; }\n")
             subprocess.run(["cc", "-c", str(root / "dependency.c"), "-o", str(root / "dependency.o")],
-                           check=True, timeout=10)
+                           check=True, timeout=SUBPROCESS_TIMEOUT)
             subprocess.run(["ar", "rcs", str(archive), str(root / "dependency.o")],
-                           check=True, timeout=10)
+                           check=True, timeout=SUBPROCESS_TIMEOUT)
             result = self.stage(source, cached)
             self.assertEqual(result.returncode, 0, result.stderr)
             for name in self.DEPENDENCIES:
@@ -87,8 +92,8 @@ class WakeDependencyClosureTests(unittest.TestCase):
             self.assertFalse((cached / "_deps/nsync-build").exists())
             restored = cached / "_deps/onnx-build/libonnx_proto.a"
             subprocess.run(["cc", str(root / "main.c"), str(restored), "-o", str(root / "probe")],
-                           check=True, timeout=10)
-            subprocess.run([str(root / "probe")], check=True, timeout=10)
+                           check=True, timeout=SUBPROCESS_TIMEOUT)
+            subprocess.run([str(root / "probe")], check=True, timeout=SUBPROCESS_TIMEOUT)
 
     def test_each_missing_or_symlinked_required_dependency_is_rejected(self):
         for name in self.DEPENDENCIES:
@@ -101,7 +106,7 @@ class WakeDependencyClosureTests(unittest.TestCase):
                     archive.unlink()
                     if symlink:
                         substitute = root / "other.a"
-                        subprocess.run(["ar", "rcs", str(substitute)], check=True, timeout=10)
+                        subprocess.run(["ar", "rcs", str(substitute)], check=True, timeout=SUBPROCESS_TIMEOUT)
                         archive.symlink_to(substitute)
                     result = self.stage(source, root / "cached")
                     self.assertNotEqual(result.returncode, 0)
