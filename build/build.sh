@@ -414,6 +414,19 @@ for probe_target in "${selected_targets[@]}"; do
     python3 -B "$PIPELINE/ci/platform-target-args.py" --tool "$TOOLS_DIR/$probe_tool" --target "$probe_target" >/dev/null
   done
 done
+# The kernel ARCH comes from the descriptor, but the build pins only the
+# armhf cross, so a descriptor with an arm64 kernel cannot be built yet and
+# fails closed here. Upgrade path: add a pinned aarch64 cross to
+# prepare-public-inputs, select KERNEL_CROSS from it by arch, derive the
+# image name (Image) and boot directory (arch/arm64/boot) from the arch where
+# the kernel is built and packaged below (today zImage and arch/arm/boot), and
+# give the MT8163-only production checks below an arm64 branch.
+case "$KERNEL_ARCH" in
+  arm) ;;
+  arm64) echo "ERROR: target $TARGET needs an $KERNEL_ARCH kernel cross toolchain; this build provisions only armhf" >&2; exit 1 ;;
+  *) echo "ERROR: unsupported descriptor kernel arch: $KERNEL_ARCH" >&2; exit 1 ;;
+esac
+KERNEL_CROSS="$CROSS"
 case "$IMAGE_PROFILE" in development|ota) ;; *) echo "ERROR: invalid image profile: $IMAGE_PROFILE" >&2; exit 1 ;; esac
 case "$SERVICE_PROFILE" in diagnostic|production) ;; *) echo "ERROR: invalid service profile: $SERVICE_PROFILE" >&2; exit 1 ;; esac
 case "$UPDATE_CHANNEL" in dev|stable) ;; *) echo "ERROR: invalid update channel: $UPDATE_CHANNEL" >&2; exit 1 ;; esac
@@ -475,7 +488,7 @@ if [[ "$FEATURES_ENABLED" == 1 && "$SERVICE_PROFILE" == production ]]; then
     echo "ERROR: MT8163 audio FPGA firmware identity mismatch" >&2; exit 1
   }
   grep -qx 'CONFIG_SND_SOC_AMZN_MT8163_SPI_AUDIO=y' \
-    "$KERNEL_SRC/arch/arm/configs/$KERNEL_DEFCONFIG" || {
+    "$KERNEL_SRC/arch/$KERNEL_ARCH/configs/$KERNEL_DEFCONFIG" || {
     echo "ERROR: full-feature production build requires the verified MT8163 audio driver" >&2; exit 1
   }
 fi
@@ -858,8 +871,8 @@ if ((defconfig)) || [[ ! -f "$KERNEL_OUT/.config" ]]; then
   else
     echo "=== generating ARM32 defconfig (new build directory) ==="
   fi
-  make -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH=arm CROSS_COMPILE="$CROSS" \
-    LD="${CROSS}ld.bfd" "$KERNEL_DEFCONFIG"
+  make -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH="$KERNEL_ARCH" CROSS_COMPILE="$KERNEL_CROSS" \
+    LD="${KERNEL_CROSS}ld.bfd" "$KERNEL_DEFCONFIG"
 fi
 
 recovery_marker_kconfig=0
@@ -876,8 +889,8 @@ if grep -Rqs --include='Kconfig*' 'config LIBREECHO_DEV_RECOVERY_MARKER' "$KERNE
       ;;
   esac
 fi
-make -s -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH=arm CROSS_COMPILE="$CROSS" \
-  LD="${CROSS}ld.bfd" olddefconfig
+make -s -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH="$KERNEL_ARCH" CROSS_COMPILE="$KERNEL_CROSS" \
+  LD="${KERNEL_CROSS}ld.bfd" olddefconfig
 
 # The 3.18 kernel carries the MediaTek controller and Android gadget under
 # vendor symbols.  Current 6.1 uses the upstream MUSB controller and configfs
@@ -1047,7 +1060,7 @@ if grep -qxF 'CONFIG_USB_G_ANDROID=y' "$KERNEL_OUT/.config" &&
   exit 1
 fi
 
-echo "=== building ARM32 zImage and Radar-Puffin DTB (-j$JOBS) ==="
+echo "=== building $KERNEL_ARCH zImage and $KERNEL_DTB_NAME (-j$JOBS) ==="
 # Pin the kernel's build identity (user, host, timestamp, build number) so
 # rebuilding the same commit with the same toolchain gives the same zImage.
 # Without this the version banner records the CI runner's hostname and the
@@ -1055,8 +1068,8 @@ echo "=== building ARM32 zImage and Radar-Puffin DTB (-j$JOBS) ==="
 kernel_build_epoch="$(git -C "$KERNEL_SRC" log -1 --format=%ct HEAD)"
 KBUILD_BUILD_USER=libreecho KBUILD_BUILD_HOST=libreecho KBUILD_BUILD_VERSION=1 \
 KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$kernel_build_epoch" '+%a %b %e %H:%M:%S UTC %Y')" \
-make -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH=arm CROSS_COMPILE="$CROSS" \
-  LD="${CROSS}ld.bfd" -j"$JOBS" zImage "$KERNEL_DTB_NAME"
+make -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH="$KERNEL_ARCH" CROSS_COMPILE="$KERNEL_CROSS" \
+  LD="${KERNEL_CROSS}ld.bfd" -j"$JOBS" zImage "$KERNEL_DTB_NAME"
 
 ZIMAGE_BUILD="$KERNEL_OUT/arch/arm/boot/zImage"
 SYSMAP_BUILD="$KERNEL_OUT/System.map"
