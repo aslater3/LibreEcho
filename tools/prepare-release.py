@@ -167,6 +167,18 @@ def load_components(
     return applicable
 
 
+def refuse_disabled_source_offers(candidate: dict[str, str]) -> None:
+    """Refuse private builds whose source offers were disabled.
+
+    Public base builds force source_offers=0 by policy and stay publishable.
+    Candidates that predate the field carry no value and are not refused.
+    """
+    if candidate.get("source_offers") == "0" and candidate.get("public_release_mode") != "1":
+        raise SystemExit(
+            "ERROR: candidate was built with LIBREECHO_SOURCE_OFFERS=0 (source offers "
+            "disabled); a private build without source offers cannot be published")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--candidate", type=Path, required=True)
@@ -193,6 +205,7 @@ def main() -> None:
     candidate, manifest = load_candidate(args.candidate)
     if candidate.get("status") != "PREPARED_NOT_FLASHED" and manifest.get("status") != "PREPARED_NOT_FLASHED":
         raise SystemExit("ERROR: candidate status is not PREPARED_NOT_FLASHED")
+    refuse_disabled_source_offers(candidate)
     for field, label in (("kernel_git_diff_sha256", "kernel"), ("tooling_git_diff_sha256", "tooling")):
         if field not in candidate:
             raise SystemExit(f"ERROR: candidate is missing clean-tree attestation: {field}")

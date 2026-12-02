@@ -1851,5 +1851,30 @@ class UserdataRegressionIntegrationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
+class SourceOffersProvenanceTests(unittest.TestCase):
+    """LIBREECHO_SOURCE_OFFERS=0 is recorded and blocks private publication."""
+
+    def test_refuses_private_candidate_built_without_source_offers(self) -> None:
+        with self.assertRaisesRegex(SystemExit, "LIBREECHO_SOURCE_OFFERS=0"):
+            PREPARE_RELEASE.refuse_disabled_source_offers(
+                {"source_offers": "0", "public_release_mode": "0"})
+
+    def test_allows_candidates_with_offers_or_public_base_policy(self) -> None:
+        PREPARE_RELEASE.refuse_disabled_source_offers({"source_offers": "1", "public_release_mode": "0"})
+        PREPARE_RELEASE.refuse_disabled_source_offers({"public_release_mode": "0"})
+        # Public base builds force source_offers=0 by policy and remain publishable.
+        PREPARE_RELEASE.refuse_disabled_source_offers({"source_offers": "0", "public_release_mode": "1"})
+
+    def test_publish_prepare_scripts_refuse_the_same_candidate(self) -> None:
+        for script in ("build/ci/prepare-dev-release.py", "build/ci/prepare-stable-release.py"):
+            text = (ROOT / script).read_text(encoding="utf-8")
+            self.assertIn('candidate.get("source_offers") == "0"', text, script)
+            self.assertIn("LIBREECHO_SOURCE_OFFERS=0", text, script)
+
+    def test_build_records_source_offer_mode_in_both_provenance_writers(self) -> None:
+        text = (ROOT / "build/build.sh").read_text(encoding="utf-8")
+        self.assertEqual(text.count("\nsource_offers=$SOURCE_OFFERS_MODE\n"), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
