@@ -7,7 +7,15 @@ from target_registry import load_target, parse_targets, descriptor_sha256
 p = argparse.ArgumentParser()
 p.add_argument('--targets', default='radar_puffin,biscuit')
 p.add_argument('--shell', action='store_true')
+p.add_argument('--families', action='store_true', help='print {family: [targets]} for the target list')
 a = p.parse_args()
+if a.families:
+    from target_registry import families_for
+    try:
+        print(json.dumps({'families': families_for(a.targets)}, sort_keys=True))
+    except ValueError as exc:
+        p.error(str(exc))
+    raise SystemExit(0)
 try:
     for target in parse_targets(a.targets):
         d = load_target(target)
