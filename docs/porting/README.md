@@ -35,8 +35,9 @@ and how it is recovered. All the PRs for the model link this issue.
 
 **2. Choose its build family.** A build family is a set of targets that share
 one kernel build, one toolchain and one CI pipeline. The families are listed in
-`release/build-families.json`, and each target descriptor names its family in
-`build_family`.
+`release/build-families.json`, which lists each family's targets. Descriptors
+carry no family field, so adding a family never changes another product's
+descriptor or image.
 - **Same SoC and architecture as an existing family:** the model joins that
   family. Its kernel is the family's kernel with its own DTS. It builds and
   publishes with the family.
@@ -472,10 +473,9 @@ the flag, and the browser installer refuses to install a build whose metadata
 says `false`. Only the maintainer flips it to `true`, after the acceptance
 checklist below.
 
-The descriptor also names its build family in `"build_family"`, for example
-`"mt8163-arm32"`. The family must list the target in
-`release/build-families.json`, and its SoC and architecture must match the
-descriptor's. A model on a new SoC or architecture adds a new family there
+Then list the target under its build family in `release/build-families.json`,
+for example `"mt8163-arm32"`. The family's SoC and architecture must match the
+descriptor's; a target listed by no family or by two fails validation. A model on a new SoC or architecture adds a new family there
 first (see [the process](#adding-a-new-model-the-process)).
 
 Then add the target to:
