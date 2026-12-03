@@ -33,6 +33,8 @@ def route(request, branch, event):
             raise ValueError('dev request contains stable metadata')
         if event != 'workflow_dispatch':
             raise ValueError('dev publication requires manual dispatch')
+        if not all(hardware_accepted(target) for target in targets):
+            raise ValueError('dev publication requires hardware-accepted targets')
         return 'dev'
     if purpose == 'prd':
         if not release or event != 'workflow_dispatch':
