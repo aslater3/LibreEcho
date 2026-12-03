@@ -798,12 +798,12 @@ class LidarInstallerGateTests(unittest.TestCase):
         heartbeat.assert_not_called()
 
     def test_lidar_ota_plan_uses_the_descriptor_identity(self):
-        plan = INSTALLER._target_ota_plan("lidar", "lidar-v0.1.0")
+        plan = INSTALLER._target_ota_plan("lidar", "libreecho-v0.1.0")
         self.assertEqual(plan["board"], "lidar")
         self.assertEqual(plan["soc"], "mt8167")
         self.assertEqual(plan["architecture"], "armv7")
         self.assertEqual(plan["format"], "libreecho-ota-v3")
-        self.assertEqual(plan["release"], "lidar-v0.1.0")
+        self.assertEqual(plan["release"], "libreecho-v0.1.0")
         self.assertEqual((plan["manifest_version"], plan["minimum_updater_schema"]), (1, 3))
         self.assertEqual(INSTALLER.TARGET_INDEX["lidar"]["arch"], "arm64")
         # Radar and Biscuit plans are unchanged.
@@ -849,11 +849,11 @@ class LidarChainInstallerTests(unittest.TestCase):
             return INSTALLER.validate_lidar_chain(chain)
 
     def test_native_lidar_tag_keeps_its_prefix(self):
-        self.assertEqual(INSTALLER.target_asset_prefix("lidar-v1.2.3", "lidar"),
+        self.assertEqual(INSTALLER.target_asset_prefix("libreecho-v1.2.3", "lidar"),
                          "libreecho-lidar-v1.2.3")
-        self.assertEqual(INSTALLER.target_asset_prefix("lidar-nightly-abc123", "lidar"),
+        self.assertEqual(INSTALLER.target_asset_prefix("libreecho-nightly-abc123", "lidar"),
                          "libreecho-lidar-nightly-abc123")
-        self.assertEqual(INSTALLER.target_asset_prefix("lidar-build-abc123", "lidar"),
+        self.assertEqual(INSTALLER.target_asset_prefix("libreecho-build-abc123", "lidar"),
                          "libreecho-lidar-build-abc123")
         self.assertEqual(INSTALLER.target_asset_prefix("radar-puffin-v1.2.3"),
                          "libreecho-radar-puffin-v1.2.3")
@@ -962,7 +962,7 @@ class LidarChainInstallerTests(unittest.TestCase):
                                             "--build-lidar-chain"):
                     INSTALLER.one_shot(
                         release, None, cache_root=root / "cache", state_root=root / "state",
-                        install_id="test", release_tag="lidar-v0.1.0", fastboot_bin="fastboot",
+                        install_id="test", release_tag="libreecho-v0.1.0", fastboot_bin="fastboot",
                         adb_bin="adb", fastboot_serial="auto", execute_hardware=True,
                         open_browser=False, target="lidar",
                         allow_unaccepted_target=True,
@@ -993,7 +993,7 @@ class LidarChainInstallerTests(unittest.TestCase):
                 with self.assertRaisesRegex(INSTALLER.InstallerError, "stop after the chain decision"):
                     INSTALLER.one_shot(
                         release, None, cache_root=root / "cache", state_root=root / "state",
-                        install_id="test", release_tag="lidar-v0.1.0", fastboot_bin="fastboot",
+                        install_id="test", release_tag="libreecho-v0.1.0", fastboot_bin="fastboot",
                         adb_bin="adb", fastboot_serial="auto", execute_hardware=True,
                         open_browser=False, target="lidar",
                         allow_unaccepted_target=True,
@@ -1340,7 +1340,7 @@ class LidarBackupDrillTests(unittest.TestCase):
                                    root / "backup-manifest.json"), \
                  mock.patch.object(INSTALLER, "lidar_verify_backup",
                                    side_effect=lambda *a, **k: order.append("verify") or {}), \
-                 mock.patch.object(INSTALLER, "lidar_require_pinned_preloader",
+                 mock.patch.object(INSTALLER, "lidar_select_preloader",
                                    side_effect=lambda *a, **k: order.append("preloader")), \
                  mock.patch.object(INSTALLER, "lidar_drill",
                                    side_effect=lambda *a, **k: order.append("drill")), \
@@ -1364,10 +1364,56 @@ class LidarBackupDrillTests(unittest.TestCase):
                                        side_effect=lambda path: Path(path)), \
                      mock.patch("builtins.input", return_value=""):
                     with self.assertRaisesRegex(INSTALLER.InstallerError,
-                                                "preloader generation is unsupported"):
+                                                "--lidar-preloader PATH"):
                         INSTALLER.lidar_backup_and_drill(root / "chain", backup)
             self.assertEqual(brom.writes, [])
             self.assertFalse((backup / INSTALLER.LIDAR_DRILL_REPORT).exists())
+
+    def test_supplied_preloader_is_used_only_when_boot0_is_not_the_pinned_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "boot0.bin").write_bytes(b"2023-generation")
+            records = {"boot0": {"file": "boot0.bin"}}
+            good = root / "owner-preloader.img"
+            good.write_bytes(b"2019-build")
+            wrong = root / "wrong.img"
+            wrong.write_bytes(b"other")
+            with mock.patch.object(INSTALLER, "LIDAR_PRELOADER_SHA256",
+                                   hashlib.sha256(b"2019-build").hexdigest()):
+                self.assertEqual(INSTALLER.lidar_select_preloader(root, records, good), good)
+                with self.assertRaisesRegex(INSTALLER.InstallerError, "is not the pinned 2019 build"):
+                    INSTALLER.lidar_select_preloader(root, records, wrong)
+                with self.assertRaisesRegex(INSTALLER.InstallerError, "--lidar-preloader PATH"):
+                    INSTALLER.lidar_select_preloader(root, records, None)
+                (root / "boot0.bin").write_bytes(b"2019-build")
+                self.assertEqual(INSTALLER.lidar_select_preloader(root, records, None),
+                                 root / "boot0.bin")
+
+    def test_restore_needs_the_typed_token_and_writes_the_backup_back_without_boot1(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                stack.enter_context(mock.patch.object(INSTALLER, "require_backup_outside_checkout",
+                                                      side_effect=lambda path: Path(path)))
+                stack.enter_context(mock.patch.object(INSTALLER, "validate_lidar_chain_tools",
+                                                      side_effect=lambda path: Path(path)))
+                INSTALLER.lidar_backup(root / "chain", backup)
+                originals = dict(brom.areas)
+                for name in ("boot0", "expdb"):
+                    brom.areas[name] = bytes(len(originals[name]))
+                with self.assertRaisesRegex(INSTALLER.InstallerError, "not confirmed"):
+                    INSTALLER.lidar_restore_stock(root / "chain", backup, prompt=lambda _: "yes")
+                self.assertEqual(brom.writes, [])
+                INSTALLER.lidar_restore_stock(root / "chain", backup,
+                                              prompt=lambda _: INSTALLER.LIDAR_RESTORE_TOKEN)
+            for name in INSTALLER.LIDAR_RESTORE_ORDER:
+                self.assertEqual(brom.areas[name], originals[name], name)
+            self.assertNotIn("boot1", {name for name, _, _ in brom.writes})
+            boot0_offsets = [offset for name, offset, _ in brom.writes if name == "boot0"]
+            self.assertEqual(boot0_offsets[-1], 0)
 
     def test_a_reused_backup_with_a_foreign_preloader_is_refused_before_the_drill(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1383,7 +1429,7 @@ class LidarBackupDrillTests(unittest.TestCase):
                                        side_effect=lambda path: Path(path)), \
                      mock.patch("builtins.input", return_value=""):
                     with self.assertRaisesRegex(INSTALLER.InstallerError,
-                                                "preloader generation is unsupported"):
+                                                "--lidar-preloader PATH"):
                         INSTALLER.lidar_backup_and_drill(root / "chain", backup)
             self.assertEqual(brom.writes, [])
             self.assertFalse((backup / INSTALLER.LIDAR_DRILL_REPORT).exists())
@@ -1406,7 +1452,7 @@ class LidarHardwareAcceptanceTests(unittest.TestCase):
             with self.assertRaisesRegex(INSTALLER.InstallerError, "hardware acceptance"):
                 INSTALLER.one_shot(
                     None, None, cache_root=root / "cache", state_root=root / "state",
-                    release_tag="lidar-v0.1.0", execute_hardware=True, target="lidar")
+                    release_tag="libreecho-v0.1.0", execute_hardware=True, target="lidar")
         INSTALLER.require_target_hardware_acceptance("lidar", allow_unaccepted=True)
         INSTALLER.require_target_hardware_acceptance("radar_puffin")
 
@@ -1445,7 +1491,7 @@ class LidarHardwareAcceptanceTests(unittest.TestCase):
                                             "stop after the chain write"):
                     INSTALLER.one_shot(
                         root / "release", None, cache_root=root / "cache",
-                        state_root=root / "state", release_tag="lidar-v0.1.0",
+                        state_root=root / "state", release_tag="libreecho-v0.1.0",
                         fastboot_bin="fastboot", adb_bin="adb", fastboot_serial="auto",
                         execute_hardware=True, open_browser=False, target="lidar",
                         build_lidar_chain=True, allow_unaccepted_target=True)

@@ -84,15 +84,16 @@ Koboreru's helpers and writes it only under the state directory.
   --fastboot-serial auto --slots both --execute-hardware
 ```
 
-The signed 2019 preloader for boot area 1 comes from the unit's own BOOT0. The
-installer takes it from your backup when it matches the pinned digest. A unit
-is supported only when its BOOT0 holds the pinned 2019 preloader and its
-`lk_a` and `tee1` match a reviewed donor; no such unit has been confirmed yet.
-A unit that already carries the newer 2023 preloader is unsupported for now:
-LibreEcho does not host or link the 2019 image, and whether Amazon still serves
-it in an accessible update is an open question. The 2023 build cannot take its
-place: it enforces RPMB anti-rollback, and the chain only rewrites the unit's
-own 2019 preloader. Writing any other preloader generation can brick the
+The signed 2019 preloader for boot area 1 comes from the unit's own BOOT0. A unit
+is supported only when its BOOT0 holds the pinned 2019 preloader and its `lk_a`
+and `tee1` match a reviewed donor; no such unit has been confirmed yet.
+If the unit's BOOT0 holds another preloader generation, the installer refuses
+unless you pass `--lidar-preloader PATH` with your own copy of the pinned 2019
+preloader. You supply that file yourself: LibreEcho does not provide it, and
+these docs do not say where to get it. The installer checks the file against the
+pinned SHA-256 before anything else runs, and logs only its digest. The 2023
+build cannot take its place: it enforces RPMB anti-rollback, and the chain only
+writes the 2019 preloader. Writing any other preloader generation can brick the
 chain against RPMB.
 
 The stock `lk_a` and `tee1` must also be a reviewed build: their SHA-256
@@ -144,6 +145,21 @@ The installer also refuses a target whose `release/targets/<target>.json`
 keeps `hardware_accepted: false` (Lidar today) unless you pass
 `--accept-unaccepted-target`. That flag is for the owner's acceptance runs;
 without it the CLI and web installers both decline the experimental target.
+
+## Restoring the stock boot chain
+
+If a chain write fails partway, a rerun stops at the restore drill pre-check.
+Restore the verified backup instead. The restore action writes this unit's own
+stock backup back over the GPT, `expdb`, `tee1` and BOOT0 area 1 (sector 0
+last). It reads each area back after writing and never writes boot area 2.
+Put the unit in BROM, then run:
+
+```sh
+python3 tools/libreecho-install.py lidar-restore --install-id <id> --lidar-backup-dir <backup dir>
+```
+
+The action checks the backup manifest and the reviewed donors first. Nothing is
+written until you type `restore-stock-boot-chain` at the prompt.
 
 ## What the chain install writes
 

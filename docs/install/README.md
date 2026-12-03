@@ -72,17 +72,15 @@ image is built.
 Use the 2019 preloader already in the unit's BOOT0. The installer takes it
 from your backup when it matches the pinned digest. A unit is supported only
 when its BOOT0 holds the pinned 2019 preloader and its `lk_a` and `tee1` match
-a reviewed donor; no such unit has been confirmed yet. A unit that already
-carries the newer 2023 preloader is
-unsupported for now: LibreEcho does not host or link the 2019 image, and
-whether Amazon still serves it in an accessible update is an open question.
-The 2023 build cannot take its place: it enforces RPMB
-anti-rollback, and the chain only rewrites the unit's own 2019 preloader.
-Writing any other preloader generation can brick the chain against
-RPMB. The installer checks the preloader
-against the pinned SHA-256
-`fb987ad9cd2af5e4d86e6476f1f154e555795d915d247a23110b80ed0363de45` before
-any write.
+a reviewed donor; no such unit has been confirmed yet.
+If the unit's BOOT0 holds another preloader generation, the installer refuses
+unless you pass `--lidar-preloader PATH` with your own copy of the pinned 2019
+preloader. You supply that file yourself: LibreEcho does not provide it, and
+these docs do not say where to get it. The installer checks the file against the
+pinned SHA-256 before anything else runs, and logs only its digest. The 2023
+build cannot take its place: it enforces RPMB anti-rollback, and the chain only
+writes the 2019 preloader. Writing any other preloader generation can brick the
+chain against RPMB.
 
 Build on the host during the install:
 

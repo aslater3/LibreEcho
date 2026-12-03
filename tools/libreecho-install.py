@@ -31,7 +31,7 @@ from typing import Any
 PHASE = "RELEASE_READY"
 SCHEMA = "libreecho-initial-install-v1"
 SHA256 = re.compile(r"[0-9a-f]{64}")
-RELEASE = re.compile(r"(?:radar-puffin|libreecho|lidar)-(?P<suffix>v[0-9]+\.[0-9]+\.[0-9]+|(?:nightly|build)-[0-9a-f-]+)")
+RELEASE = re.compile(r"(?:radar-puffin|libreecho)-(?P<suffix>v[0-9]+\.[0-9]+\.[0-9]+|(?:nightly|build)-[0-9a-f-]+)")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 PUBLIC_NAME = re.compile(r"[A-Za-z0-9._-]+")
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -1529,19 +1529,42 @@ def lidar_verify_backup(backup_dir: Path | str, manifest_path: Path | str) -> di
     return parsed
 
 
-def lidar_require_pinned_preloader(backup_dir: Path | str,
-                                   records: dict[str, dict[str, Any]]) -> None:
-    """Refuse a BOOT0 that is not the pinned 2019 preloader before any write.
+def lidar_verified_preloader_file(path: Path | str) -> Path:
+    """Check an owner-supplied 2019 preloader against the pinned digest before use.
 
-    The chain writes this unit's own preloader image back over boot area 1, so
-    any other generation is unsupported. The check runs right after the backup
-    and before the restore drill, which is the first write.
+    Only the digest is logged, never the path. Any other file is refused.
     """
-    digest = _sha256(Path(backup_dir) / records["boot0"]["file"])
+    path = Path(path)
+    _safe_regular(path)
+    digest = _sha256(path)
     if digest != LIDAR_PRELOADER_SHA256:
         raise InstallerError(
+            f"--lidar-preloader sha256:{digest} is not the pinned 2019 build "
+            f"{LIDAR_PRELOADER_SHA256}; nothing was written")
+    print(f"PRELOADER: supplied 2019 preloader verified, sha256:{digest}.", flush=True)
+    return path
+
+
+def lidar_select_preloader(backup_dir: Path | str,
+                           records: dict[str, dict[str, Any]],
+                           supplied: Path | str | None = None) -> Path:
+    """Return the verified 2019 preloader to write over boot area 1.
+
+    The unit's own BOOT0 is used when it is the pinned build. Only otherwise is
+    the owner-supplied file (``--lidar-preloader``) used, and it must match the
+    pinned digest. Any other generation is unsupported, so nothing is written.
+    The check runs before the restore drill, which is the first write.
+    """
+    boot0 = Path(backup_dir) / records["boot0"]["file"]
+    digest = _sha256(boot0)
+    if digest == LIDAR_PRELOADER_SHA256:
+        return boot0
+    if supplied is None:
+        raise InstallerError(
             f"this unit's BOOT0 preloader is sha256:{digest}, not the pinned 2019 "
-            f"build {LIDAR_PRELOADER_SHA256}; this preloader generation is unsupported")
+            f"build {LIDAR_PRELOADER_SHA256}. Supply your own copy of that build with "
+            "--lidar-preloader PATH; nothing was written")
+    return lidar_verified_preloader_file(supplied)
 
 
 def lidar_backup(chain_dir: Path | str, backup_dir: Path | str, *, timeout: float = 1200) -> Path:
@@ -1665,7 +1688,8 @@ def lidar_stock_boot_gate(report_path: Path | str, *, prompt=input) -> None:
 
 
 def lidar_backup_and_drill(chain_dir: Path | str, backup_dir: Path | str, *,
-                           prompt=input, timeout: float = 1200) -> Path:
+                           prompt=input, timeout: float = 1200,
+                           preloader: Path | str | None = None) -> Path:
     """Identify, back up (or verify an existing backup), drill, then require a stock boot.
 
     The installer runs the sequence itself so the one-step install cannot skip
@@ -1683,12 +1707,75 @@ def lidar_backup_and_drill(chain_dir: Path | str, backup_dir: Path | str, *,
         lidar_brom_identity(chain_dir)
         manifest_path = lidar_backup(chain_dir, backup_dir, timeout=timeout)
     records = lidar_verify_backup(backup_dir, manifest_path)
-    lidar_require_pinned_preloader(backup_dir, records)
+    lidar_select_preloader(backup_dir, records, preloader)
     print(f"BACKUP STAGE: backup verified at {backup_dir}.", flush=True)
     lidar_drill(chain_dir, backup_dir, manifest_path, backup_dir / LIDAR_DRILL_REPORT,
                 timeout=timeout)
     lidar_stock_boot_gate(backup_dir / LIDAR_STOCK_BOOT_REPORT, prompt=prompt)
     return manifest_path
+
+
+LIDAR_RESTORE_TOKEN = "restore-stock-boot-chain"
+# The restore writes these areas in this order, boot0's sector 0 last, as the
+# drill does. Boot area 2 (boot1) is never written.
+LIDAR_RESTORE_ORDER = ("gpt", "gpt_backup", "expdb", "tee1", "boot0")
+
+
+def lidar_restore_stock(chain_dir: Path | str, backup_dir: Path | str, *,
+                        prompt=input, timeout: float = 1200) -> None:
+    """Write the verified stock backup back over GPT, expdb, tee1 and BOOT0 area 1.
+
+    The backup manifest and every area's hash are checked first, and the
+    operator must type LIDAR_RESTORE_TOKEN before the first write. Each area is
+    read back and compared after it is written, and boot1 is never written.
+    """
+    backup_dir = require_backup_outside_checkout(backup_dir)
+    chain_dir = validate_lidar_chain_tools(chain_dir)
+    records = lidar_verify_backup(backup_dir, backup_dir / LIDAR_BACKUP_MANIFEST)
+    sizes = dict(LIDAR_BACKUP_SET)
+    contents = {name: (backup_dir / records[name]["file"]).read_bytes()
+                for name in LIDAR_RESTORE_ORDER}
+    _lidar_refuse_kaeru_expdb("expdb", contents["expdb"])
+    print("RESTORE STAGE: put the unit into MT8167 BROM download mode "
+          "(hold the Action button and apply power), then keep it connected.", flush=True)
+    if sys.stdin.isatty():
+        input("Press Enter once the unit is in BROM... ")
+    lidar_brom_identity(chain_dir)
+    try:
+        answer = prompt(f"Type {LIDAR_RESTORE_TOKEN!r} to write the stock backup back over "
+                        "GPT, expdb, tee1 and BOOT0 area 1: ").strip()
+    except EOFError as error:
+        raise InstallerError(
+            "the restore needs an interactive terminal; nothing was written") from error
+    if answer != LIDAR_RESTORE_TOKEN:
+        raise InstallerError("restore was not confirmed; nothing was written")
+    for name in LIDAR_RESTORE_ORDER:
+        data = contents[name]
+        if name == "boot0":
+            lidar_brom_write(chain_dir, "boot0", LIDAR_SECTOR_BYTES,
+                             data[LIDAR_SECTOR_BYTES:], timeout=timeout)
+            body = lidar_brom_read(chain_dir, "boot0", sizes["boot0"], timeout=timeout)
+            if body[LIDAR_SECTOR_BYTES:] != data[LIDAR_SECTOR_BYTES:]:
+                raise InstallerError(
+                    "restore boot0 body: readback does not match the backup; the chain is incomplete")
+            lidar_brom_write(chain_dir, "boot0", 0, data[:LIDAR_SECTOR_BYTES], timeout=timeout)
+        else:
+            lidar_brom_write(chain_dir, name, 0, data, timeout=timeout)
+        actual = lidar_brom_read(chain_dir, name, sizes[name], timeout=timeout)
+        if actual != data:
+            raise InstallerError(
+                f"restore {name}: readback does not match the backup; the chain is incomplete")
+        print(f"RESTORE STAGE: {name} written and read back.", flush=True)
+    _append_log("RESTORE: stock backup written and read back (GPT, expdb, tee1, BOOT0 area 1).")
+
+
+def lidar_restore_action(state_root: Path | str, install_id: str,
+                         lidar_backup_dir: Path | str | None) -> dict[str, str]:
+    """The lidar-restore action: the chain directory and backup of this install ID."""
+    backup_root = (Path(lidar_backup_dir) if lidar_backup_dir is not None
+                   else default_lidar_backup_dir(state_root, install_id))
+    lidar_restore_stock(default_lidar_chain_dir(state_root, install_id), backup_root)
+    return {"phase": "LIDAR_RESTORED"}
 
 
 def default_lidar_chain_dir(state_root: Path | str, install_id: str) -> Path:
@@ -1802,7 +1889,8 @@ def lidar_prepare_chain_tools(chain_dir: Path | str, *, timeout: float = 1800) -
 
 
 def lidar_build_chain_images(chain_dir: Path | str, backup_dir: Path | str, *,
-                             timeout: float = 1800) -> Path:
+                             timeout: float = 1800,
+                             preloader: Path | str | None = None) -> Path:
     """Patch Kaeru and Koboreru from the unit's own backup, then stage the preloader.
 
     The reviewed donor check is ``lidar_verify_backup``; an unreviewed lk_a or
@@ -1845,8 +1933,8 @@ def lidar_build_chain_images(chain_dir: Path | str, backup_dir: Path | str, *,
         raise InstallerError("Koboreru's build.sh produced no tee-payload-lidar.img")
     shutil.copyfile(built_tee, chain_dir / "tee-payload.bin")
 
-    lidar_require_pinned_preloader(backup_dir, records)
-    shutil.copyfile(backup_dir / records["boot0"]["file"], chain_dir / "preloader.img")
+    preloader_source = lidar_select_preloader(backup_dir, records, preloader)
+    shutil.copyfile(preloader_source, chain_dir / "preloader.img")
     print("CHAIN BUILD: Kaeru, Koboreru and the unit's 2019 preloader staged in "
           f"{chain_dir}.", flush=True)
     return chain_dir
@@ -3377,6 +3465,7 @@ def one_shot(
     install_host_deps: bool = False,
     lidar_backup_dir: Path | str | None = None,
     build_lidar_chain: bool = False,
+    lidar_preloader: Path | str | None = None,
     allow_unaccepted_target: bool = False,
     emulator_root: Path | str | None = None,
     emulator_kernel: Path | str | None = None,
@@ -3393,6 +3482,9 @@ def one_shot(
     reformatted and both boot slots are rewritten. It never sends the brick
     again and never discards an unresolved brick marker.
     """
+    # The owner's preloader is checked before anything else runs.
+    if lidar_preloader is not None:
+        lidar_verified_preloader_file(lidar_preloader)
     if not execute_hardware:
         raise InstallerError("one-shot requires --execute-hardware")
     if slots not in {"a", "b", "both"}:
@@ -3524,8 +3616,8 @@ def one_shot(
                 chain_dir = default_lidar_chain_dir(state_root, install_id)
                 lidar_prepare_chain_tools(chain_dir)
                 validate_lidar_chain_tools(chain_dir)
-                lidar_backup_and_drill(chain_dir, backup_root)
-                lidar_build_chain_images(chain_dir, backup_root)
+                lidar_backup_and_drill(chain_dir, backup_root, preloader=lidar_preloader)
+                lidar_build_chain_images(chain_dir, backup_root, preloader=lidar_preloader)
                 validate_lidar_chain(chain_dir)
                 install_lidar_chain(
                     chain_dir, backup_dir=backup_root,
@@ -4737,7 +4829,7 @@ def status(state_root: Path | str = Path.home() / ".local/state/libreecho-instal
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("install", "resume", "status", "one-shot", "continue-one-shot", "reconnect"))
+    parser.add_argument("action", choices=("install", "resume", "status", "one-shot", "continue-one-shot", "reconnect", "lidar-restore"))
     parser.add_argument("--release-dir", type=Path)
     parser.add_argument("--release-tag")
     parser.add_argument("--target", choices=tuple(TARGET_INDEX), help="explicit board identity for BROM or cross-flashed LK")
@@ -4753,6 +4845,10 @@ def main() -> None:
         help=("install a target whose release/targets/<target>.json keeps "
               "hardware_accepted=false (experimental; for owner acceptance runs)"),
     )
+    parser.add_argument(
+        "--lidar-preloader", type=Path,
+        help=("your own copy of the pinned 2019 MT8167 preloader, used only when this "
+              "unit's BOOT0 is not that build; checked against its SHA-256 before anything else"))
     parser.add_argument(
         "--lidar-backup-dir", type=Path,
         help=("host directory for the Lidar boot-chain backup and drill reports "
@@ -4850,6 +4946,7 @@ def main() -> None:
                             args.release_dir, args.amonet_zip,
                             lidar_backup_dir=args.lidar_backup_dir,
                             build_lidar_chain=args.build_lidar_chain,
+                            lidar_preloader=args.lidar_preloader,
                             allow_unaccepted_target=args.accept_unaccepted_target,
                             release_repository=args.release_repository, download_root=args.download_root,
                             cache_root=args.cache_root,
@@ -4895,6 +4992,8 @@ def main() -> None:
                         )
                     elif args.action == "resume":
                         result = resume(args.cache_root, args.state_root, args.install_id)
+                    elif args.action == "lidar-restore":
+                        result = lidar_restore_action(args.state_root, args.install_id, args.lidar_backup_dir)
                     else:
                         result = status(args.state_root, args.install_id)
                 except InstallerError as error:
