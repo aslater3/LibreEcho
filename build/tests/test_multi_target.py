@@ -27,7 +27,7 @@ CI = ROOT / 'build/ci'
 sys.path.insert(0, str(CI))
 from target_registry import (KNOWN_TARGETS, accepted_targets, asset_prefix, contract_target, descriptor_sha256,
     hardware_accepted, load_target, parse_targets, platform_target_args, require_shared_kernel,
-    target_from_product, validate_descriptor)
+    target_from_product, validate_descriptor, verification_contract)
 import target_registry
 from ota_v2_product import ContractError, validate_control_tar, validate_plan, validate_inventory, validate_stable_publisher
 from release_route import route
@@ -126,14 +126,15 @@ class DescriptorTests(unittest.TestCase):
         for target in KNOWN_TARGETS:
             self.assertEqual(load_target(target)['kernel']['dtb'], 'mediatek/libreecho-radar-puffin.dtb')
         build = (ROOT / 'build/build.sh').read_text()
-        self.assertIn('zImage "$KERNEL_DTB_NAME"', build)
-        self.assertIn('KERNEL_DTB="$KERNEL_OUT/arch/arm/boot/dts/$KERNEL_DTB_NAME"', build)
+        self.assertIn('"$KERNEL_IMAGE_NAME" "$KERNEL_DTB_TARGET"', build)
+        self.assertIn('KERNEL_DTB="$KERNEL_OUT/$KERNEL_DTS_SUBDIR/$KERNEL_DTB_NAME"', build)
         self.assertEqual(build.count('KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"'), 2)
         self.assertIn('cp -- "$KERNEL_DTB" "$RUN/$KERNEL_DTB_FILE"', build)
         self.assertIn('IMAGE_DTB="$RUN/$KERNEL_DTB_FILE"', build)
         self.assertNotIn('"$RUN/$KERNEL_DTB_NAME"', build)
         source = (CI / 'combined_release.py').read_text()
-        self.assertIn('"libreecho-radar-puffin.dtb"]', source)
+        # The run file name is derived from each descriptor's DTB, not hard-coded.
+        self.assertIn('descriptor["kernel"]["dtb"].rsplit("/", 1)[-1]', source)
         shell = subprocess.run(['bash', '-c', 'KERNEL_DTB_NAME=mediatek/libreecho-radar-puffin.dtb; '
                                 'KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"; printf %s "$KERNEL_DTB_FILE"'],
                                capture_output=True, text=True, timeout=10)
@@ -165,6 +166,8 @@ class DescriptorTests(unittest.TestCase):
                 self.assertEqual((values['KERNEL_ARCH'], values['KERNEL_DEFCONFIG'], values['KERNEL_DTB_NAME']),
                                  ('arm', 'mt8163_arm32_defconfig', load_target(target)['kernel']['dtb']))
                 self.assertIn(values['KERNEL_DTB_NAME'], RADAR_DTB_MAKE_TARGETS)
+                # Kernel requirements a target adds live only in its descriptor.
+                self.assertEqual(values['KERNEL_REQUIRED_CONFIG'], '()')
         for targets in (['radar_puffin'], ['biscuit', 'radar_puffin']):
             with self.subTest(targets=targets): require_shared_kernel(targets)
         # No registered target has a different kernel yet: give biscuit one.
@@ -178,6 +181,16 @@ class DescriptorTests(unittest.TestCase):
             for text in ('radar_puffin', 'biscuit', 'arch', 'kernel.defconfig', 'kernel.dtb'):
                 self.assertIn(text, message)
             require_shared_kernel(['biscuit'])
+
+    def test_verification_contract_comes_from_the_descriptor(self):
+        for target in KNOWN_TARGETS:
+            self.assertEqual(verification_contract(target),
+                             target_registry.LEGACY_VERIFICATION_CONTRACT)
+        descriptor = load_target('radar_puffin')
+        descriptor['platform']['verification_contract'] = 'mt8167_recovery_image_contract=PASS'
+        with mock.patch.object(target_registry, 'load_target', return_value=descriptor):
+            self.assertEqual(verification_contract('radar_puffin'),
+                             'mt8167_recovery_image_contract=PASS')
 
     def test_bad_descriptor_fields_fail_closed(self):
         radar = load_target()
