@@ -40,7 +40,7 @@ def route(request, branch, event):
         if not all(hardware_accepted(target) for target in targets):
             raise ValueError('stable publication requires hardware-accepted targets')
         version = release.group(1)
-        if request.get('version') != version or request.get('release_tag') != 'radar-puffin-v' + version:
+        if request.get('version') != version or request.get('release_tag') not in ('radar-puffin-v' + version, 'libreecho-v' + version):
             raise ValueError('stable identity mismatch')
         for key in ('release_notes', 'ssh_enabled'):
             if not request.get(key):

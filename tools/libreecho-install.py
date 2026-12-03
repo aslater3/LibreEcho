@@ -30,7 +30,7 @@ from typing import Any
 PHASE = "RELEASE_READY"
 SCHEMA = "libreecho-initial-install-v1"
 SHA256 = re.compile(r"[0-9a-f]{64}")
-RELEASE = re.compile(r"radar-puffin-(?:v[0-9]+\.[0-9]+\.[0-9]+|(?:nightly|build)-[0-9a-f-]+)")
+RELEASE = re.compile(r"(?:radar-puffin|libreecho)-(?P<suffix>v[0-9]+\.[0-9]+\.[0-9]+|(?:nightly|build)-[0-9a-f-]+)")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 PUBLIC_NAME = re.compile(r"[A-Za-z0-9._-]+")
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -467,7 +467,7 @@ def download_release(release_tag: str, repository: str, download_root: Path | st
     if not required.issubset(records):
         raise InstallerError(f"release is missing required assets: {sorted(required - set(records))}")
     alias = f"libreecho-{TARGET_INDEX[target]['release_slug']}-stable.ota.tar"
-    reuse_alias = release_tag.startswith("radar-puffin-v") and alias in records
+    reuse_alias = release_suffix(release_tag).startswith("v") and alias in records
     if reuse_alias and records[alias] != records[f"{prefix}.ota.tar"]:
         raise InstallerError("stable OTA alias checksum differs from versioned OTA")
     for name, digest in records.items():
@@ -955,11 +955,20 @@ def _adb_recovery_is_verified(adb_bin: str, serial: str, target: str) -> bool:
     return _expdb_kaeru_chain_ok(read)
 
 
+def release_suffix(tag):
+    """Version or build id of a release tag, accepting radar-puffin-* and libreecho-* alike."""
+    match = RELEASE.fullmatch(tag) if isinstance(tag, str) else None
+    if match is None:
+        raise InstallerError("invalid release tag")
+    return match.group("suffix")
+
+
 def target_asset_prefix(tag, target="radar_puffin"):
     if target not in TARGET_INDEX:
         raise InstallerError("unknown target")
-    stem = tag if target == "radar_puffin" else TARGET_INDEX[target]["release_slug"] + "-" + tag.removeprefix("radar-puffin-")
-    return "libreecho-" + stem
+    # Assets are named from the slug and version or build id, so an old tag and
+    # its product-neutral equivalent name the same files.
+    return "libreecho-" + TARGET_INDEX[target]["release_slug"] + "-" + release_suffix(tag)
 
 
 def verify_fastboot_product(fastboot_bin: str, serial: str, target=None, override=None) -> str:
@@ -2016,10 +2025,11 @@ def _v2_metadata_assets(release_dir: Path, prefix: str, release_tag: str) -> set
             or plan.get("activation") != "reboot"
             or plan.get("release") != version):
         raise InstallerError("published feature plan does not match the inventory")
-    if release_tag.startswith("radar-puffin-v"):
-        if release_tag.removeprefix("radar-puffin-v") != version:
+    tag_suffix = release_suffix(release_tag) if RELEASE.fullmatch(str(release_tag)) else ""
+    if tag_suffix.startswith("v"):
+        if tag_suffix != "v" + version:
             raise InstallerError("published feature asset inventory is invalid")
-    elif not release_tag.startswith(("radar-puffin-build-", "radar-puffin-nightly-")):
+    elif not tag_suffix.startswith(("build-", "nightly-")):
         raise InstallerError("published feature asset inventory needs a stable or dev release")
     assets = inventory.get("assets")
     if not isinstance(assets, list):
@@ -2122,9 +2132,9 @@ def _prepare(release_dir: Path, cache_root: Path, release_tag: str, target: str 
         f"{prefix}-build.json",
         f"{prefix}-run-one-shot.sh",
     }
-    if release_tag.startswith(("radar-puffin-nightly-", "radar-puffin-build-")):
+    if release_suffix(release_tag).startswith(("nightly-", "build-")):
         optional.update({f"{prefix}-build.json", f"{prefix}-verification.txt", f"{prefix}-run-one-shot.sh"})
-    if release_tag.startswith("radar-puffin-v"):
+    if release_suffix(release_tag).startswith("v"):
         optional.add(f"libreecho-{TARGET_INDEX[target]['release_slug']}-stable.ota.tar")
     optional |= _v2_metadata_assets(release_dir, prefix, release_tag)
     unexpected = set(records) - expected - optional

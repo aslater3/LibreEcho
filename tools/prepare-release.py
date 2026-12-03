@@ -12,7 +12,7 @@ import json
 import re
 from pathlib import Path
 
-RELEASE_ID = re.compile(r"^radar-puffin-v[0-9]+\.[0-9]+\.[0-9]+$")
+RELEASE_ID = re.compile(r"^(?:radar-puffin|libreecho)-v[0-9]+\.[0-9]+\.[0-9]+$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 EMPTY_DIFF_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 REPO = re.compile(r"^https://github\.com/[^/]+/[^/]+$")
@@ -185,7 +185,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if not RELEASE_ID.fullmatch(args.release_id):
-        raise SystemExit("ERROR: release ID must be radar-puffin-vX.Y.Z")
+        raise SystemExit("ERROR: release ID must be radar-puffin-vX.Y.Z or libreecho-vX.Y.Z")
     load_components(
         args.components or Path(__file__).resolve().parent.parent / "release/components.json",
         args.release_scope,

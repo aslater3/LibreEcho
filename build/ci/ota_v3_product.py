@@ -27,7 +27,7 @@ TOP = ('format', 'manifest_version', 'board', 'soc', 'architecture', 'image_prof
        'transaction_type', 'transaction_id', 'release', 'version', 'update_channel',
        'service_profile', 'minimum_updater_schema', 'commit_policy', 'boot_filename',
        'boot_size', 'boot_sha256', 'feature_ids')
-TAG = re.compile(r'radar-puffin-(?:v[0-9]+\.[0-9]+\.[0-9]+|(?:build|nightly)-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16})\Z')
+TAG = re.compile(r'(?:radar-puffin|libreecho)-(?:v[0-9]+\.[0-9]+\.[0-9]+|(?:build|nightly)-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16})\Z')
 
 
 def reject_forbidden(value):
@@ -68,7 +68,7 @@ def validate_plan(plan, target=DEFAULT):
             or type(plan['config_schema']) is not int or not 1 <= plan['config_schema'] < 2**31
             or not isinstance(plan['boot_sha256'], str) or not HEX64.fullmatch(plan['boot_sha256'])):
         fail('invalid v3 release, version, config schema or boot hash')
-    if plan['release'].startswith('radar-puffin-v') and plan['release'] != 'radar-puffin-v' + plan['version']:
+    if plan['release'].startswith(('radar-puffin-v', 'libreecho-v')) and plan['release'] not in ('radar-puffin-v' + plan['version'], 'libreecho-v' + plan['version']):
         fail('stable release tag/version mismatch')
     records = plan['features']
     if not isinstance(records, list) or [r.get('feature_id') for r in records if isinstance(r, dict)] != list(FEATURES):

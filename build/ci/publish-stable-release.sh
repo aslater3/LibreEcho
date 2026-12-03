@@ -7,7 +7,7 @@ set -euo pipefail
 : "${RELEASE_NOTES:?set RELEASE_NOTES}"
 : "${HEAD_SHA:?set HEAD_SHA}"
 
-[[ "$RELEASE_TAG" =~ ^radar-puffin-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+[[ "$RELEASE_TAG" =~ ^(radar-puffin|libreecho)-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
   echo "ERROR: invalid stable release tag" >&2
   exit 1
 }

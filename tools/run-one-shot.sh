@@ -88,6 +88,13 @@ if [[ -z "$target" ]]; then
     *) echo 'ERROR: unknown product; explicit --target required' >&2; exit 2 ;;
   esac
 fi
+# Version or build id of a release tag. Accepts radar-puffin-* and libreecho-*;
+# both name the same assets: libreecho-<slug>-<suffix>.
+release_suffix() {
+  [[ "$1" =~ ^(radar-puffin|libreecho)-(v[0-9]+\.[0-9]+\.[0-9]+|(nightly|build)-[0-9a-f-]+)$ ]] || return 1
+  printf '%s\n' "${BASH_REMATCH[2]}"
+}
+
 case "$target" in
   radar_puffin) slug=radar-puffin ;;
   biscuit) slug=biscuit ;;
@@ -106,8 +113,7 @@ print(release.get("tag_name", ""))
 ')"
   # A repository-global latest is usable ONLY if it contains this target's
   # installation asset. It must never silently select another board.
-  expected_prefix="libreecho-$TAG"
-  [[ "$target" == radar_puffin ]] || expected_prefix="libreecho-$slug-${TAG#radar-puffin-}"
+  expected_prefix="libreecho-$slug-$(release_suffix "$TAG" || true)"
   printf '%s' "$release_json" | python3 -c '
 import json,sys
 r=json.load(sys.stdin)
@@ -117,15 +123,14 @@ if sys.argv[1]+"-initial-install.tar" not in {a["name"] for a in r.get("assets",
   echo "Resolved target-qualified latest stable release: ${TAG} target=${target}"
 fi
 
-if [[ ! "$TAG" =~ ^radar-puffin-(v[0-9]+\.[0-9]+\.[0-9]+|(nightly|build)-[0-9a-f-]+)$ ]]; then
+if ! suffix="$(release_suffix "$TAG")"; then
   echo "ERROR: invalid release tag: ${TAG:-<missing>}" >&2
   echo "Usage: $0 [latest|RADAR_PUFFIN_RELEASE_TAG] [installer options...]" >&2
   exit 2
 fi
 
 base="https://github.com/${repo}/releases/download/${TAG}"
-prefix="libreecho-${TAG}"
-[[ "$target" == radar_puffin ]] || prefix="libreecho-${slug}-${TAG#radar-puffin-}"
+prefix="libreecho-${slug}-${suffix}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/libreecho-installer.XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
 

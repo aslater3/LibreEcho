@@ -51,7 +51,7 @@ jobs:
           LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256: ${{ vars.LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256 }}
         run: |
           set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^radar-puffin-build-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16}$ ]] || exit 1
+          [[ "$RELEASE_TAG" =~ ^(radar-puffin|libreecho)-build-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16}$ ]] || exit 1
           mkdir release-assets
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir release-assets
           head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')"

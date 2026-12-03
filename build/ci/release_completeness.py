@@ -31,7 +31,7 @@ PROVENANCE = f'libreecho-{TARGETS[DEFAULT]}-release-completeness.json'
 API = 'https://api.github.com/repos/aslater3/LibreEcho'
 DOWNLOAD = 'https://github.com/aslater3/LibreEcho/releases/download/'
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,199}\Z')
-TAG = re.compile(r'radar-puffin-(?:v[0-9]+\.[0-9]+\.[0-9]+|(?:build|nightly)-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16})\Z')
+TAG = re.compile(r'(?:radar-puffin|libreecho)-(?:v[0-9]+\.[0-9]+\.[0-9]+|(?:build|nightly)-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16})\Z')
 
 
 def provenance_name(target=DEFAULT):

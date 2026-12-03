@@ -324,7 +324,7 @@ class InstallerPublicationTests(unittest.TestCase):
 
     def test_installer_accepts_build_release_checksum_inventory(self) -> None:
         source = INSTALLER.read_text(encoding="utf-8")
-        self.assertIn("radar-puffin-build-", source)
+        self.assertIn(r"(?:radar-puffin|libreecho)-(?P<suffix>", source)
         self.assertIn("def download_release", source)
         self.assertIn("AMONET_PINS = {", source)
         self.assertIn("ecdb07bc05a508532e5ffed77121592d492b1a91572839e0f17545421f398f1a", source)

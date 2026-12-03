@@ -501,7 +501,7 @@ case "$OTA_FORMAT" in
   v1) ;;
   v3)
     [[ "$OTA_RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "ERROR: v3 requires version X.Y.Z" >&2; exit 1; }
-    [[ "$OTA_TARGET_RELEASE_TAG" =~ ^radar-puffin-(v[0-9]+\.[0-9]+\.[0-9]+|(build|nightly)-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16})$ ]] || { echo "ERROR: v3 requires immutable LIBREECHO_TARGET_RELEASE_TAG" >&2; exit 1; }
+    [[ "$OTA_TARGET_RELEASE_TAG" =~ ^(radar-puffin|libreecho)-(v[0-9]+\.[0-9]+\.[0-9]+|(build|nightly)-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16})$ ]] || { echo "ERROR: v3 requires immutable LIBREECHO_TARGET_RELEASE_TAG" >&2; exit 1; }
     [[ "$OTA_EXPECTED_PUBLIC_KEY_SHA256" =~ ^[0-9a-f]{64}$ && -f "$OTA_PUBLIC_KEY" && ! -L "$OTA_PUBLIC_KEY" ]] || { echo "ERROR: v3 requires trusted image key anchor" >&2; exit 1; }
     [[ "$(sha256sum "$OTA_PUBLIC_KEY" | awk '{print $1}')" == "$OTA_EXPECTED_PUBLIC_KEY_SHA256" ]] || { echo "ERROR: v3 image key anchor mismatch" >&2; exit 1; }
     [[ "$IMAGE_PROFILE" == ota ]] || { echo "ERROR: v3 requires OTA image profile" >&2; exit 1; }
