@@ -129,6 +129,8 @@ says what was tested on which model.
   - a manual update upload that cannot be installed now reports
     `generation_not_assembled` instead of a misleading manifest error
     (LibreEcho-Platform #364).
+  - after a successful update, the update status no longer reports an
+    earlier failed update as the current one (LibreEcho-Platform #366).
 
 ## Upgrading
 
