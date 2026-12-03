@@ -480,7 +480,12 @@ if [[ "$TARGET" == lidar ]]; then
 fi
 NETWORK_TOOLS_BUILDER="$TOOLS_DIR/network-tools/build_wireless_tools.sh"
 OTA_DIR="$TOOLS_DIR/ota"
-OTA_PUBLIC_KEY="${LIBREECHO_OTA_PUBLIC_KEY:-$OTA_DIR/ota-public-key.hex}"
+OTA_PUBLIC_KEY="$OTA_DIR/ota-public-key.hex"
+# A lab key override is accepted for Lidar only; radar and biscuit always use
+# the Platform release key.
+if [[ "$TARGET" == lidar ]]; then
+  OTA_PUBLIC_KEY="${LIBREECHO_OTA_PUBLIC_KEY:-$OTA_DIR/ota-public-key.hex}"
+fi
 PLATFORM_RUNTIME_VERIFIER="$TOOLS_DIR/feature_runtime/verify_runtime.py"
 MBEDTLS_BUILDER="$TOOLS_DIR/mbedtls/build_mbedtls.sh"
 MBEDTLS_SOURCE_LOCK="$TOOLS_DIR/mbedtls/SOURCE.lock"
@@ -2871,9 +2876,9 @@ if [[ "$KERNEL_ARCH" == arm ]]; then
   boot_envelope_record="boot_envelope=$BOOT_ENVELOPE
 boot_envelope_sha256=$(sha256sum "$BOOT_ENVELOPE" | awk '{print $1}')"
 else
-  # The stock boot stays owner-only: only its identity is recorded, and the
-  # builder reads it in place rather than copying it into the run.  A
-  # constants-only build records the empty path and no digest.
+  # Lidar images carry no stock boot image: the MT8167 builder generates its
+  # own MediaTek header and appends our DTB. Only the public MT7668 Wi-Fi pair
+  # is recorded here, by path and digest.
   lidar_wifi_patch_sha="$(sha256sum "$LIDAR_WIFI_PATCH" | awk '{print $1}')"
   lidar_wifi_licence_sha="$(sha256sum "$LIDAR_WIFI_LICENCE" | awk '{print $1}')"
   lidar_image_record="lidar_wifi_patch=$LIDAR_WIFI_PATCH

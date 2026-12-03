@@ -191,11 +191,11 @@ Lidar image and OTA inputs:
 - `LIBREECHO_OTA_SIGNING_KEY` (required, owner-only): hex Ed25519 seed used to
   sign the v3 OTA bundle. It is a private key and must never be committed or
   shared. Defaults to `$LIBREECHO_PRIVATE_ROOT/ota-signing-key.hex`.
-- `LIBREECHO_OTA_PUBLIC_KEY` (required for a lab key): the hex public key
+- `LIBREECHO_OTA_PUBLIC_KEY` (Lidar only; required for a lab key): the hex public key
   corresponding to the signing key. It is installed into the image and
   published with the bundle, so a build refuses to proceed unless its hash
-  matches the expected key. When unset, build.sh uses the Platform
-  `mt8163-arm32/ota/ota-public-key.hex` release key.
+  matches the expected key. Radar and biscuit ignore it. When unset, build.sh
+  uses the Platform `mt8163-arm32/ota/ota-public-key.hex` release key.
 - `LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256` (required): the SHA-256 of the
   public key file. This pins the release key independently of the files on
   disk and makes an accidental key rotation fail closed.
