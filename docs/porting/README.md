@@ -35,8 +35,9 @@ and how it is recovered. All the PRs for the model link this issue.
 
 **2. Choose its build family.** A build family is a set of targets that share
 one kernel build, one toolchain and one CI pipeline. The families are listed in
-`release/build-families.json`, and each target descriptor names its family in
-`build_family`.
+`release/build-families.json`, which lists each family's targets. Descriptors
+carry no family field, so adding a family never changes another product's
+descriptor or image.
 - **Same SoC and architecture as an existing family:** the model joins that
   family. Its kernel is the family's kernel with its own DTS. It builds and
   publishes with the family.
@@ -240,7 +241,7 @@ defconfig and a DTB:
 ```json
 "biscuit": {
   "defconfig": "mt8163_arm32_defconfig",
-  "dtb": "libreecho-radar-puffin.dtb"
+  "dtb": "mediatek/libreecho-radar-puffin.dtb"
 }
 ```
 
@@ -249,14 +250,14 @@ both files exist. It builds one CI lane for each distinct defconfig and DTB
 pair, so a target that shares the Radar pair costs no extra kernel build.
 
 **Reuse the Radar DTB if you can.** The Echo Dot 2nd Gen runs the Radar device
-tree (`arch/arm/boot/dts/libreecho-radar-puffin.dts`) unchanged: the boards
+tree (`arch/arm/boot/dts/mediatek/libreecho-radar-puffin.dts`) unchanged: the boards
 share the SoC, PMIC, codecs, LED driver and button wiring. Its speaker
 differences are runtime settings (Step 4), not device tree changes. Compare
 your model's stock device tree with the Radar DTS node by node. If every node
 LibreEcho uses matches, reuse the Radar DTB and add only the table entry.
 
 **If something differs, add a new DTS** (for example
-`arch/arm/boot/dts/libreecho-<target>.dts`), point the table entry at it and
+`arch/arm/boot/dts/mediatek/libreecho-<target>.dts`), point the table entry at it and
 add its contract tests. These are the nodes that matter, with the Radar values
 as a reference:
 
@@ -455,7 +456,7 @@ only in the PR that records its hardware acceptance.
   "schema": "libreecho-target-v1",
   "soc": "mt8163",
   "arch": "arm32",
-  "kernel": {"defconfig": "mt8163_arm32_defconfig", "dtb": "libreecho-radar-puffin.dtb"},
+  "kernel": {"defconfig": "mt8163_arm32_defconfig", "dtb": "mediatek/libreecho-radar-puffin.dtb"},
   "layout_profiles": ["amonet", "pinned"],
   "features": ["airplay2", "assistant", "stt", "tts", "wakeword"],
   "hardware_accepted": true,
@@ -472,10 +473,9 @@ the flag, and the browser installer refuses to install a build whose metadata
 says `false`. Only the maintainer flips it to `true`, after the acceptance
 checklist below.
 
-The descriptor also names its build family in `"build_family"`, for example
-`"mt8163-arm32"`. The family must list the target in
-`release/build-families.json`, and its SoC and architecture must match the
-descriptor's. A model on a new SoC or architecture adds a new family there
+Then list the target under its build family in `release/build-families.json`,
+for example `"mt8163-arm32"`. The family's SoC and architecture must match the
+descriptor's; a target listed by no family or by two fails validation. A model on a new SoC or architecture adds a new family there
 first (see [the process](#adding-a-new-model-the-process)).
 
 Then add the target to:
@@ -484,6 +484,7 @@ Then add the target to:
 |---|---|
 | `release/build-families.json` | the target, under its family (or a new family entry) |
 | `release/target.schema.json` | the new `target_id`, `release_slug`, fastboot product and `hw_profile` enums, plus an `allOf` identity block like the `biscuit` one |
+| `release/build-families.json` | the target in its `targets` list of the family whose `soc` and `userspace_arch` match the descriptor (a target in no family or two families fails validation; descriptors carry no family field, so adding a family never changes another product's descriptor digest) |
 | `build/ci/target_registry.py` | `KNOWN_TARGETS` and the expected `(slug, products, hw_profile)` identity |
 | `build/ci/validate-targets.py`, `build/build.sh` | the default and usage target lists |
 | `.github/workflows/build-release.yml`, `.github/workflows/publish-release.yml` | the `targets` input description and the target choice list |
@@ -511,9 +512,15 @@ after that.
 Product host checks:
 
 ```sh
-python3 build/ci/validate-targets.py --targets radar_puffin,biscuit,<target_id>
+python3 build/ci/validate-targets.py --targets radar_puffin,biscuit
+python3 build/ci/validate-targets.py --targets <target_id>
 python3 -B -m unittest tools.test_initial_installer_publication tools.test_fastbrick_gate
 ```
+
+One build run compiles a single kernel, so a dispatch target list must share
+arch, defconfig and DTB; `validate-targets.py` refuses a set that differs and
+names the conflicting targets and fields. A target with a different kernel
+gets its own run.
 
 The full set of maintained Product suites is listed in the `Run maintained
 Product pipeline suites` step of `build-release.yml`. They need PyNaCl and a

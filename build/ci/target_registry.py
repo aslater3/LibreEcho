@@ -11,6 +11,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT = "radar_puffin"
 KNOWN_TARGETS = (DEFAULT, "biscuit")
+# Canonical per-target identity the schema allOf blocks pin: release slug,
+# boot-chain products, hardware profile. Kept next to the registry because the
+# descriptor loader validates itself and cannot read the schema twice.
+IDENTITY = {
+    "radar_puffin": ("radar-puffin", ["RADAR"], "radar_puffin@1"),
+    "biscuit": ("biscuit", ["BISCUIT"], "biscuit@0"),
+}
 
 
 def _validate(value, schema, label="target"):
@@ -59,12 +66,12 @@ def validate_descriptor(value, target=None):
     identity = value["target_id"]
     if identity not in KNOWN_TARGETS or (target is not None and identity != target):
         raise ValueError("unknown or mismatched target")
-    expected = {"radar_puffin": ("radar-puffin", ["RADAR"], "radar_puffin@1"),
-                "biscuit": ("biscuit", ["BISCUIT"], "biscuit@0")}[identity]
+    expected = IDENTITY[identity]
     if (value["release_slug"], value["fastboot_products"], value["platform"]["hw_profile"]) != expected:
         raise ValueError("target profile identity mismatch")
     if not isinstance(value["hardware_accepted"], bool):
         raise ValueError("hardware_accepted must be a boolean")
+    check_descriptor_family(value, load_families(), identity)
     return value
 
 
@@ -82,6 +89,11 @@ def hardware_accepted(target=DEFAULT):
     return load_target(target)["hardware_accepted"] is True
 
 
+def accepted_targets():
+    """Targets whose descriptor allows a stable, publicly offered release."""
+    return tuple(target for target in KNOWN_TARGETS if hardware_accepted(target))
+
+
 def descriptor_sha256(target=DEFAULT):
     return hashlib.sha256(json.dumps(load_target(target), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -93,6 +105,40 @@ def parse_targets(value):
     for target in targets:
         load_target(target)
     return targets
+
+
+KERNEL_BUILD_FIELDS = ("arch", "kernel.defconfig", "kernel.dtb")
+
+
+def kernel_build_identity(target=DEFAULT) -> tuple:
+    """Kernel build inputs a target descriptor pins.
+
+    The kernel source commit and toolchain come from the run, not the
+    descriptor, so equal identities mean one kernel build serves every target.
+    """
+    descriptor = load_target(target)
+    return (descriptor["arch"], descriptor["kernel"]["defconfig"], descriptor["kernel"]["dtb"])
+
+
+def require_shared_kernel(targets) -> None:
+    """Refuse a target set that needs more than the one kernel a run compiles.
+
+    build/build.sh compiles one image and the first target's DTB, then reuses
+    both for every target in the set, so a differing field means later targets
+    would be packaged with the wrong kernel.
+    """
+    identities = [(target, kernel_build_identity(target)) for target in targets]
+    anchor_target, anchor = identities[0]
+    conflicts = []
+    for target, identity in identities[1:]:
+        differing = [f"{field} ({anchor_value} vs {value})"
+                     for field, anchor_value, value in zip(KERNEL_BUILD_FIELDS, anchor, identity)
+                     if anchor_value != value]
+        if differing:
+            conflicts.append(f"{target} and {anchor_target} differ in " + ", ".join(differing))
+    if conflicts:
+        raise ValueError(f"target set spans different kernel builds: {'; '.join(conflicts)}; "
+                         "one build run compiles one kernel")
 
 
 RELEASE_TAG = re.compile(r"(?:radar-puffin|libreecho)-(?P<suffix>v\d+\.\d+\.\d+|(?:build|nightly)-[0-9a-f-]+)")
@@ -152,3 +198,94 @@ def platform_target_args(tool, target, descriptor=None):
             raise ValueError(f"Platform {tool.name} lacks --target-descriptor-sha256 support")
         args += ["--target-descriptor-sha256", descriptor]
     return args
+
+
+# Build families: one kernel build (one CI lane) per family. See release/build-families.json.
+
+FAMILIES_PATH = ROOT / "release/build-families.json"
+FAMILIES_SCHEMA = "libreecho-build-families-v1"
+FAMILY_FIELDS = {"soc", "kernel_arch", "userspace_arch", "targets", "enabled"}
+
+
+def check_families(families, descriptors):
+    """Registry-wide rules: every known target is listed by exactly one family,
+    and each descriptor's soc and arch agree with that family.  Membership
+    lives only in the registry, so descriptors (and the image's recorded
+    descriptor digest) do not change when families are added."""
+    owner = {}
+    for family, spec in families.items():
+        for target in spec["targets"]:
+            if target not in KNOWN_TARGETS:
+                raise ValueError(f"build family {family} lists an unknown target")
+            if target in owner:
+                raise ValueError(f"target {target} is in two build families")
+            owner[target] = family
+    for target in KNOWN_TARGETS:
+        if target not in owner:
+            raise ValueError(f"target {target} is in no build family")
+        check_descriptor_family(descriptors[target], families, target)
+
+
+def check_descriptor_family(value, families, target):
+    owners = [name for name, spec in families.items() if target in spec["targets"]]
+    if len(owners) != 1:
+        raise ValueError(f"{target}: must be listed by exactly one build family")
+    family = owners[0]
+    spec = families[family]
+    if value.get("soc") != spec["soc"] or value.get("arch") != spec["userspace_arch"]:
+        raise ValueError(f"{target}: soc or arch does not match build family {family}")
+
+
+def load_families():
+    if FAMILIES_PATH.is_symlink() or not FAMILIES_PATH.is_file():
+        raise ValueError("build family registry is unavailable or unsafe")
+    data = json.loads(FAMILIES_PATH.read_text())
+    if not isinstance(data, dict) or set(data) != {"schema", "families"} or data["schema"] != FAMILIES_SCHEMA:
+        raise ValueError("build family registry has an unexpected schema")
+    families = data["families"]
+    if not isinstance(families, dict) or not families:
+        raise ValueError("build family registry has no families")
+    for name, spec in families.items():
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+            raise ValueError("build family id is malformed")
+        if not isinstance(spec, dict) or set(spec) != FAMILY_FIELDS:
+            raise ValueError(f"build family {name} fields must be {sorted(FAMILY_FIELDS)}")
+        if not all(isinstance(spec[key], str) and spec[key] for key in ("soc", "kernel_arch", "userspace_arch")):
+            raise ValueError(f"build family {name} has a malformed soc or arch")
+        targets = spec["targets"]
+        if not isinstance(targets, list) or not all(isinstance(t, str) for t in targets) or len(set(targets)) != len(targets):
+            raise ValueError(f"build family {name} targets must be a unique list")
+        if not isinstance(spec["enabled"], bool):
+            raise ValueError(f"build family {name} enabled must be a boolean")
+    descriptors = {}
+    for target in KNOWN_TARGETS:
+        path = ROOT / "release/targets" / (target + ".json")
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("target descriptor is unavailable or unsafe")
+        descriptors[target] = json.loads(path.read_text())
+    check_families(families, descriptors)
+    return families
+
+
+def family_of(target="radar_puffin"):
+    if target not in KNOWN_TARGETS:
+        raise ValueError(f"unknown target: {target}")
+    for name, spec in load_families().items():
+        if target in spec["targets"]:
+            return name
+    raise ValueError(f"{target} is in no build family")
+
+
+def targets_of(family):
+    families = load_families()
+    if family not in families:
+        raise ValueError(f"unknown build family: {family}")
+    return list(families[family]["targets"])
+
+
+def families_for(targets):
+    """Map a target selection to {family: [targets]}, in selection order."""
+    result = {}
+    for target in parse_targets(targets):
+        result.setdefault(family_of(target), []).append(target)
+    return result

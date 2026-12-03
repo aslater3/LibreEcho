@@ -401,6 +401,10 @@ IFS=, read -r -a selected_targets <<< "$TARGETS"
 TARGET="${selected_targets[0]}"
 target_values="$(python3 -B "$PIPELINE/ci/validate-targets.py" --targets "$TARGET" --shell)"
 eval "$target_values" # only schema-validated identifiers/digests; no user strings
+# KERNEL_DTB_NAME is the kernel make target relative to arch/arm/boot/dts
+# (Linux 6.18: mediatek/libreecho-radar-puffin.dtb). Runs, image packaging
+# and combined-release parity use the bare file name.
+KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"
 TOOLS_DIR="$TOOLING_SRC/tools/$TOOLS_PROFILE"
 platform_args() {
   local output
@@ -414,6 +418,19 @@ for probe_target in "${selected_targets[@]}"; do
     python3 -B "$PIPELINE/ci/platform-target-args.py" --tool "$TOOLS_DIR/$probe_tool" --target "$probe_target" >/dev/null
   done
 done
+# The kernel ARCH comes from the descriptor, but the build pins only the
+# armhf cross, so a descriptor with an arm64 kernel cannot be built yet and
+# fails closed here. Upgrade path: add a pinned aarch64 cross to
+# prepare-public-inputs, select KERNEL_CROSS from it by arch, derive the
+# image name (Image) and boot directory (arch/arm64/boot) from the arch where
+# the kernel is built and packaged below (today zImage and arch/arm/boot), and
+# give the MT8163-only production checks below an arm64 branch.
+case "$KERNEL_ARCH" in
+  arm) ;;
+  arm64) echo "ERROR: target $TARGET needs an $KERNEL_ARCH kernel cross toolchain; this build provisions only armhf" >&2; exit 1 ;;
+  *) echo "ERROR: unsupported descriptor kernel arch: $KERNEL_ARCH" >&2; exit 1 ;;
+esac
+KERNEL_CROSS="$CROSS"
 case "$IMAGE_PROFILE" in development|ota) ;; *) echo "ERROR: invalid image profile: $IMAGE_PROFILE" >&2; exit 1 ;; esac
 case "$SERVICE_PROFILE" in diagnostic|production) ;; *) echo "ERROR: invalid service profile: $SERVICE_PROFILE" >&2; exit 1 ;; esac
 case "$UPDATE_CHANNEL" in dev|stable) ;; *) echo "ERROR: invalid update channel: $UPDATE_CHANNEL" >&2; exit 1 ;; esac
@@ -475,7 +492,7 @@ if [[ "$FEATURES_ENABLED" == 1 && "$SERVICE_PROFILE" == production ]]; then
     echo "ERROR: MT8163 audio FPGA firmware identity mismatch" >&2; exit 1
   }
   grep -qx 'CONFIG_SND_SOC_AMZN_MT8163_SPI_AUDIO=y' \
-    "$KERNEL_SRC/arch/arm/configs/$KERNEL_DEFCONFIG" || {
+    "$KERNEL_SRC/arch/$KERNEL_ARCH/configs/$KERNEL_DEFCONFIG" || {
     echo "ERROR: full-feature production build requires the verified MT8163 audio driver" >&2; exit 1
   }
 fi
@@ -858,8 +875,8 @@ if ((defconfig)) || [[ ! -f "$KERNEL_OUT/.config" ]]; then
   else
     echo "=== generating ARM32 defconfig (new build directory) ==="
   fi
-  make -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH=arm CROSS_COMPILE="$CROSS" \
-    LD="${CROSS}ld.bfd" "$KERNEL_DEFCONFIG"
+  make -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH="$KERNEL_ARCH" CROSS_COMPILE="$KERNEL_CROSS" \
+    LD="${KERNEL_CROSS}ld.bfd" "$KERNEL_DEFCONFIG"
 fi
 
 recovery_marker_kconfig=0
@@ -876,11 +893,11 @@ if grep -Rqs --include='Kconfig*' 'config LIBREECHO_DEV_RECOVERY_MARKER' "$KERNE
       ;;
   esac
 fi
-make -s -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH=arm CROSS_COMPILE="$CROSS" \
-  LD="${CROSS}ld.bfd" olddefconfig
+make -s -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH="$KERNEL_ARCH" CROSS_COMPILE="$KERNEL_CROSS" \
+  LD="${KERNEL_CROSS}ld.bfd" olddefconfig
 
 # The 3.18 kernel carries the MediaTek controller and Android gadget under
-# vendor symbols.  Current 6.1 uses the upstream MUSB controller and configfs
+# vendor symbols.  Linux 6.1 and 6.18 use the upstream MUSB controller and configfs
 # gadget path.  Keep the contract explicit for both generations.
 require_config() {
   local symbol="$1"
@@ -956,7 +973,7 @@ if (( recovery_marker_kconfig )); then
   fi
 fi
 # The Amazon MT8163 machine moved from the vendor 3.18 symbol to the
-# 6.1 SPI/topology symbols.  Require both the machine and its transport.
+# 6.1/6.18 SPI/topology symbols.  Require both the machine and its transport.
 require_any_config y MT_SND_SOC_8163_AMZN SND_SOC_MT8163_RADAR_PUFFIN
 require_any_config y MT_SND_SOC_8163_AMZN SND_SOC_AMZN_MT8163_SPI_AUDIO
 require_config SND_SOC_8_MICS y
@@ -972,7 +989,7 @@ if grep -q '^CONFIG_MT_SND_SOC_8163_AMZN_SPEAKER=y' "$KERNEL_OUT/.config"; then
   exit 1
 fi
 
-# The Radar-Puffin 6.1 machine driver must clear the mute bit in the actual
+# The Radar-Puffin 6.1/6.18 machine driver must clear the mute bit in the actual
 # headphone-driver gain registers. Page-1 registers 18/19 are line-out
 # gains; accepting those aliases would produce a bootable, enumerated ALSA
 # card that remains acoustically silent.
@@ -1023,7 +1040,7 @@ if [[ -f "$radar_machine_source" && -f "$radar_codec_header" &&
     exit 1
   }
   python3 "$radar_volume_contract"
-  # The accepted Linux 6.1 transport is duplicated stereo: the mono
+  # The accepted Linux 6.1/6.18 transport is duplicated stereo: the mono
   # programme is duplicated by userspace into L/R, and both physical HP
   # drivers must be unmuted.  The former MonoRight marker is obsolete and
   # would reject the production source that implements this policy.
@@ -1047,7 +1064,7 @@ if grep -qxF 'CONFIG_USB_G_ANDROID=y' "$KERNEL_OUT/.config" &&
   exit 1
 fi
 
-echo "=== building ARM32 zImage and Radar-Puffin DTB (-j$JOBS) ==="
+echo "=== building $KERNEL_ARCH zImage and $KERNEL_DTB_NAME (-j$JOBS) ==="
 # Pin the kernel's build identity (user, host, timestamp, build number) so
 # rebuilding the same commit with the same toolchain gives the same zImage.
 # Without this the version banner records the CI runner's hostname and the
@@ -1055,8 +1072,8 @@ echo "=== building ARM32 zImage and Radar-Puffin DTB (-j$JOBS) ==="
 kernel_build_epoch="$(git -C "$KERNEL_SRC" log -1 --format=%ct HEAD)"
 KBUILD_BUILD_USER=libreecho KBUILD_BUILD_HOST=libreecho KBUILD_BUILD_VERSION=1 \
 KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$kernel_build_epoch" '+%a %b %e %H:%M:%S UTC %Y')" \
-make -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH=arm CROSS_COMPILE="$CROSS" \
-  LD="${CROSS}ld.bfd" -j"$JOBS" zImage "$KERNEL_DTB_NAME"
+make -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH="$KERNEL_ARCH" CROSS_COMPILE="$KERNEL_CROSS" \
+  LD="${KERNEL_CROSS}ld.bfd" -j"$JOBS" zImage "$KERNEL_DTB_NAME"
 
 ZIMAGE_BUILD="$KERNEL_OUT/arch/arm/boot/zImage"
 SYSMAP_BUILD="$KERNEL_OUT/System.map"
@@ -1151,7 +1168,7 @@ else
   cp -- "$ZIMAGE_BUILD" "$RUN/zImage"
   cp -- "$SYSMAP_BUILD" "$RUN/System.map"
 fi
-cp -- "$KERNEL_DTB" "$RUN/$KERNEL_DTB_NAME"
+cp -- "$KERNEL_DTB" "$RUN/$KERNEL_DTB_FILE"
 cp -- "$KERNEL_OUT/.config" "$RUN/kernel.config"
 kernel_config_sha="$(sha256sum "$RUN/kernel.config" | awk '{print $1}')"
 echo "kernel_config_sha256=$kernel_config_sha"
@@ -2305,13 +2322,14 @@ TARGET=$1
 export LIBREECHO_TARGET="$TARGET"
 target_values="$(python3 -B "$PIPELINE/ci/validate-targets.py" --targets "$TARGET" --shell)"
 eval "$target_values"
+KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"
 run_id="$SHARED_RUN_ID"
 [[ "$TARGET" == "${selected_targets[0]}" ]] || run_id="$SHARED_RUN_ID-$TARGET"
 RUN="$RUNS/$run_id"
 COMPONENTS_MANIFEST="$RUN/components.json"
 BUILDER="$TOOLS_DIR/build_recovery_image.py"
 VERIFIER="$TOOLS_DIR/verify_recovery_image.py"
-IMAGE_DTB="$RUN/$KERNEL_DTB_NAME"
+IMAGE_DTB="$RUN/$KERNEL_DTB_FILE"
 IMAGE_DTB_SHA256="$dtbsha"
 echo "radar_puffin_dtb_sha256=$IMAGE_DTB_SHA256"
 echo "=== packaging canonical ARM32 recovery image ==="
