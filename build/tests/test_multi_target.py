@@ -133,7 +133,8 @@ class DescriptorTests(unittest.TestCase):
         self.assertIn('IMAGE_DTB="$RUN/$KERNEL_DTB_FILE"', build)
         self.assertNotIn('"$RUN/$KERNEL_DTB_NAME"', build)
         source = (CI / 'combined_release.py').read_text()
-        self.assertIn('"libreecho-radar-puffin.dtb"]', source)
+        # The run file name is derived from each descriptor's DTB, not hard-coded.
+        self.assertIn('descriptor["kernel"]["dtb"].rsplit("/", 1)[-1]', source)
         shell = subprocess.run(['bash', '-c', 'KERNEL_DTB_NAME=mediatek/libreecho-radar-puffin.dtb; '
                                 'KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"; printf %s "$KERNEL_DTB_FILE"'],
                                capture_output=True, text=True, timeout=10)
