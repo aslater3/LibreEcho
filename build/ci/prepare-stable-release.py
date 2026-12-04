@@ -207,6 +207,9 @@ def main() -> int:
         fail("artifact product commit does not match triggering workflow")
     if candidate.get("status") != "PREPARED_NOT_FLASHED":
         fail("candidate is not PREPARED_NOT_FLASHED")
+    if candidate.get("source_offers") == "0" and candidate.get("public_release_mode") != "1":
+        fail("candidate was built with LIBREECHO_SOURCE_OFFERS=0 (source offers disabled); "
+             "a private build without source offers cannot be published")
     for field, expected in (
         ("public_release_mode", "1"),
         ("update_channel", "stable"),
