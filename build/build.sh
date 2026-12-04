@@ -393,6 +393,9 @@ TARGETS="${TARGETS:-$TARGET}"
 python3 -B "$PIPELINE/ci/validate-targets.py" --targets "$TARGETS"
 IFS=, read -r -a selected_targets <<< "$TARGETS"
 TARGET="${selected_targets[0]}"
+# Child builders, the UI bundle among them, read the target from the
+# environment, so a target chosen with --target has to reach them too.
+export LIBREECHO_TARGET="$TARGET"
 target_values="$(python3 -B "$PIPELINE/ci/validate-targets.py" --targets "$TARGET" --shell)"
 eval "$target_values" # only schema-validated identifiers/digests; no user strings
 case "$KERNEL_ARCH" in
@@ -1475,6 +1478,7 @@ ui_bundle_cache_key="$(component_cache_key ui-bundle \
   --file "opus-source=$OPUS_ARCHIVES_DIR/opus-1.4.tar.gz" \
   --file "opusfile-source=$OPUS_ARCHIVES_DIR/opusfile-0.12.tar.gz" \
   --value "cross_target=armhf" --value "musl_cc_target=armhf" \
+  --value "target=${LIBREECHO_TARGET:-radar_puffin}" \
   --value "core-toolchain=$CORE_TOOLCHAIN_KEY" --value "service_profile=$SERVICE_PROFILE")"
 UI_BUNDLE_STAGE="$RUN/ui-bundle-stage"
 rm -rf "$UI_BUNDLE_STAGE" "$RUN/components/ui-bundle"
