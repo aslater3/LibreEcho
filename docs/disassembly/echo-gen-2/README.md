@@ -12,6 +12,8 @@ This guide explains how to disassemble the Echo Gen 2. Proceed slowly and carefu
 
 ## Disassembly
 
+0. Unplug the power adapter. Then hold the fabric outer sleeve firmly and press the large circular recess in the centre of the base with your thumb. 
+
 1. Use the T10 screwdriver to remove the four bolts securing the bottom plate.
 
 	![Removing the bottom-plate bolts](assets/1.jpg)
