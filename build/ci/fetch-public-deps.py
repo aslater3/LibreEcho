@@ -175,6 +175,12 @@ def load(path: Path) -> dict:
         for key in ("url", "sha256", "kind", "license", "redistribution"):
             if not isinstance(item.get(key), str):
                 raise ValueError(f"missing input field: {key}")
+        mirrors = item.get("mirror_urls", [])
+        if not isinstance(mirrors, list) or not all(
+            isinstance(mirror, str) and mirror.startswith("https://")
+            for mirror in mirrors
+        ):
+            raise ValueError(f"input has an unfetchable mirror: {item['name']}")
         if item["kind"] == "source-git":
             if not item["url"].startswith("https://"):
                 raise ValueError(f"source-git input is not fetchable: {item['name']}")
@@ -387,11 +393,22 @@ def fetch(
 ) -> Path:
     if record["redistribution"] != "cleared":
         raise ValueError(f"input is not cleared: {record['name']}")
-    download_verified(
-        record["url"], record["sha256"], destination,
-        archive_dir=archive_dir, commit=commit,
-    )
-    return destination
+    # The declared digest is the identity: a mirror that serves the same bytes
+    # is the same archive, and download_verified refuses anything else.  Only a
+    # transport failure or a digest mismatch moves on to the next URL.
+    urls = [record["url"]] if archive_dir is not None else [
+        record["url"], *record.get("mirror_urls", [])]
+    failures = []
+    for url in urls:
+        try:
+            download_verified(
+                url, record["sha256"], destination,
+                archive_dir=archive_dir, commit=commit,
+            )
+            return destination
+        except (subprocess.CalledProcessError, ValueError, OSError) as error:
+            failures.append(f"{url}: {error}")
+    raise ValueError(f"cannot fetch {record['name']}: " + "; ".join(failures))
 
 
 def fetch_archive(
@@ -1251,6 +1268,29 @@ def _stage_libplist_host_tools(output: Path) -> None:
     (output / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
 
 
+def clone_pinned_source(record: dict, checkout: Path) -> None:
+    """Clone a source-git record at its pinned commit, trying mirrors in order.
+
+    The commit is the identity, so a mirror that serves the same commit is the
+    same source; only a transport failure moves on to the next URL.
+    """
+    urls = [record["url"], *record.get("mirror_urls", [])]
+    failures = []
+    for url in urls:
+        if checkout.exists():
+            shutil.rmtree(checkout)
+        try:
+            subprocess.run(["git", "clone", "--quiet", "--filter=blob:none", url,
+                            str(checkout)], check=True)
+            subprocess.run(["git", "-C", str(checkout), "checkout", "--quiet",
+                            record["commit"]], check=True)
+            return
+        except subprocess.CalledProcessError as error:
+            failures.append(f"{url}: {error}")
+    raise ValueError(f"cannot fetch {record['name']} at {record['commit']}: "
+                     + "; ".join(failures))
+
+
 def stage(
     inventory: dict,
     output: Path,
@@ -1309,8 +1349,7 @@ def stage(
                     stage_archive_tree(sub_archive, sub_destination)
                 continue
             checkout = output / record["name"]
-            subprocess.run(["git", "clone", "--quiet", "--filter=blob:none", record["url"], str(checkout)], check=True)
-            subprocess.run(["git", "-C", str(checkout), "checkout", "--quiet", record["commit"]], check=True)
+            clone_pinned_source(record, checkout)
             continue
         if record["kind"] == "source-archive-tree":
             archive_path = output / (record["name"] + ".archive")
