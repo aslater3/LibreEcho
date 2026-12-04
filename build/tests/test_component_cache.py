@@ -10,10 +10,21 @@ from pathlib import Path
 ROOT = Path(__file__).parents[2]
 CACHE = ROOT / "build/component-cache.py"
 
-# Hosted runners occasionally stall a trivial ar/cc call past 10 s; the
-# budget bounds a hang without failing on a slow runner.
-SUBPROCESS_TIMEOUT = 60
 
+def tool(*cmd: str) -> None:
+    """Run a host toolchain step for a fixture.
+
+    GitHub runners now and then stall `ar` past any sane limit on a file of a
+    few bytes (0.2 s normally).  Give it no stdin, a generous limit and one
+    more try, so a runner stall is not reported as a cache-staging fault.
+    """
+    for attempt in (1, 2):
+        try:
+            subprocess.run(cmd, check=True, timeout=60, stdin=subprocess.DEVNULL)
+            return
+        except subprocess.TimeoutExpired:
+            if attempt == 2:
+                raise
 
 class ComponentCacheTests(unittest.TestCase):
     def key(self, tree: Path) -> str:
@@ -67,7 +78,7 @@ class WakeDependencyClosureTests(unittest.TestCase):
         for name in self.DEPENDENCIES:
             path = source / "_deps" / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["ar", "rcs", str(path)], check=True, timeout=SUBPROCESS_TIMEOUT)
+            tool("ar", "rcs", str(path))
 
     def test_cached_pinned_ort_dependencies_can_be_linked_without_nsync(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -78,10 +89,8 @@ class WakeDependencyClosureTests(unittest.TestCase):
             (root / "dependency.c").write_text("int dependency_probe(void) { return 42; }\n")
             (root / "main.c").write_text(
                 "int dependency_probe(void); int main(void) { return dependency_probe() != 42; }\n")
-            subprocess.run(["cc", "-c", str(root / "dependency.c"), "-o", str(root / "dependency.o")],
-                           check=True, timeout=SUBPROCESS_TIMEOUT)
-            subprocess.run(["ar", "rcs", str(archive), str(root / "dependency.o")],
-                           check=True, timeout=SUBPROCESS_TIMEOUT)
+            tool("cc", "-c", str(root / "dependency.c"), "-o", str(root / "dependency.o"))
+            tool("ar", "rcs", str(archive), str(root / "dependency.o"))
             result = self.stage(source, cached)
             self.assertEqual(result.returncode, 0, result.stderr)
             for name in self.DEPENDENCIES:
@@ -91,9 +100,8 @@ class WakeDependencyClosureTests(unittest.TestCase):
             self.assertFalse((source / "_deps/nsync-build").exists())
             self.assertFalse((cached / "_deps/nsync-build").exists())
             restored = cached / "_deps/onnx-build/libonnx_proto.a"
-            subprocess.run(["cc", str(root / "main.c"), str(restored), "-o", str(root / "probe")],
-                           check=True, timeout=SUBPROCESS_TIMEOUT)
-            subprocess.run([str(root / "probe")], check=True, timeout=SUBPROCESS_TIMEOUT)
+            tool("cc", str(root / "main.c"), str(restored), "-o", str(root / "probe"))
+            subprocess.run([str(root / "probe")], check=True, timeout=10)
 
     def test_each_missing_or_symlinked_required_dependency_is_rejected(self):
         for name in self.DEPENDENCIES:
@@ -106,7 +114,7 @@ class WakeDependencyClosureTests(unittest.TestCase):
                     archive.unlink()
                     if symlink:
                         substitute = root / "other.a"
-                        subprocess.run(["ar", "rcs", str(substitute)], check=True, timeout=SUBPROCESS_TIMEOUT)
+                        tool("ar", "rcs", str(substitute))
                         archive.symlink_to(substitute)
                     result = self.stage(source, root / "cached")
                     self.assertNotEqual(result.returncode, 0)

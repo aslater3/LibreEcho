@@ -86,12 +86,40 @@ def apt_spec(records):
 
 
 LAUNCHPAD_FILES = 'https://launchpad.net/ubuntu/+archive/primary/+files/'
+# The normal archive pools answer far faster than Launchpad, and carry most
+# locked versions; Launchpad stays the last resort for the ones a pool drops
+# when they are superseded.
+ARCHIVE_POOL = 'https://archive.ubuntu.com/ubuntu'
+PORTS_POOL = 'https://ports.ubuntu.com/ubuntu-ports'
 
 
 def launchpad_name(record):
     """Launchpad's archive file name: the Debian name without the epoch."""
     version = record['version'].split(':', 1)[-1]
     return '%s_%s_%s.deb' % (record['package'], version, record['architecture'])
+
+
+def pool_prefix(source):
+    """The pool directory class: four letters for `lib*` sources, else one."""
+    return source[:4] if source.startswith('lib') else source[:1]
+
+
+def pool_url(record):
+    """The package's canonical pool URL.
+
+    Ubuntu pool file names never carry the epoch, so the name is built from
+    ``launchpad_name`` (the version without the epoch) rather than from the
+    percent-encoded local ``record['file']``.  Architecture-independent packages
+    live on archive.ubuntu.com; the ARMHF packages live on ports.ubuntu.com.
+    """
+    base = ARCHIVE_POOL if record['architecture'] == 'all' else PORTS_POOL
+    return '%s/pool/main/%s/%s/%s' % (
+        base, pool_prefix(record['source']), record['source'], launchpad_name(record))
+
+
+def fetch_urls(record):
+    """Pool first, Launchpad last; every candidate serves the same bytes."""
+    return (pool_url(record), LAUNCHPAD_FILES + launchpad_name(record))
 
 
 def _urlopen(url):
@@ -105,8 +133,10 @@ def fetch_missing(archives, records, opener=_urlopen):
 
     ports.ubuntu.com drops superseded -updates versions, so a pinned
     ``package=version`` can vanish while Launchpad keeps the identical bytes.
-    Only absent archives are fetched; each must match the locked SHA-256 before
-    it is written under the locked file name, so the acquired set is unchanged.
+    Each absent archive is tried from the normal pool first and Launchpad
+    second; only absent archives are fetched, and every payload must match the
+    locked SHA-256 before it is written under the locked file name, so the
+    acquired set is unchanged.
     """
     archives = Path(archives)
     if archives.is_symlink() or not archives.is_dir():
@@ -116,11 +146,17 @@ def fetch_missing(archives, records, opener=_urlopen):
         target = archives / record['file']
         if target.exists():
             continue
-        url = LAUNCHPAD_FILES + launchpad_name(record)
-        try:
-            payload = opener(url)
-        except OSError as error:
-            raise ValueError('cannot fetch %s: %s' % (record['file'], error))
+        payload = None
+        errors = []
+        for url in fetch_urls(record):
+            try:
+                payload = opener(url)
+                break
+            except OSError as error:
+                errors.append('%s: %s' % (url, error))
+        if payload is None:
+            raise ValueError('cannot fetch %s: %s'
+                             % (record['file'], '; '.join(errors)))
         if hashlib.sha256(payload).hexdigest() != record['sha256']:
             raise ValueError('fetched archive hash mismatch: %s' % record['file'])
         partial = archives / (record['file'] + '.partial')
