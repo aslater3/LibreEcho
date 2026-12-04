@@ -123,9 +123,26 @@ def fetch_urls(record):
 
 
 def _urlopen(url):
+    """Read one URL, retrying transient failures.
+
+    Launchpad is the only source left once a pool drops a locked version, and
+    from hosted runners it answers 502 or stalls now and then.  A 4xx answer is
+    final; anything else gets three more tries.
+    """
+    import time
+    import urllib.error
     import urllib.request
-    with urllib.request.urlopen(url, timeout=120) as response:
-        return response.read()
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if error.code < 500 or attempt == 3:
+                raise
+        except OSError:
+            if attempt == 3:
+                raise
+        time.sleep(5 * (attempt + 1))
 
 
 def fetch_missing(archives, records, opener=_urlopen):
