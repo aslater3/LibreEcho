@@ -12,6 +12,13 @@ import tempfile
 from pathlib import Path
 from target_registry import DEFAULT, asset_prefix, load_target, platform_target_args
 
+# The TWRP installer bundle is built by the shared ARM32 recovery builder, whose
+# target table carries only the parity boards. Lidar installs through the
+# one-shot Amonet chain and has no ARM32 TWRP builder target, so it must not be
+# passed to the builder. Keep this in step with LibreEcho-Platform
+# tools/mt8163-arm32/libreecho_platform_targets.py TARGETS.
+TWRP_TARGETS = ('radar_puffin', 'biscuit')
+
 
 def build_installs(assets, artifact_root):
     builders = list(artifact_root.rglob('twrp-builder/build_install_bundle.py'))
@@ -26,6 +33,10 @@ def build_installs(assets, artifact_root):
         if target in seen:
             raise ValueError('duplicate target build metadata')
         seen.add(target)
+        if target not in TWRP_TARGETS:
+            # No ARM32 TWRP bundle exists for this target; its install path is
+            # the one-shot installer, not a recovery zip.
+            continue
         tag = build.get('release')
         if not tag:
             # Dev tags are encoded in the target-qualified build basename.

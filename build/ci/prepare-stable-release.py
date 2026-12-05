@@ -9,13 +9,15 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from amonet_pins import amonet_record
-from target_registry import DEFAULT, asset_prefix, contract_target, descriptor_sha256, hardware_accepted, load_target
+from target_registry import (DEFAULT, asset_prefix, contract_target, descriptor_sha256, hardware_accepted,
+                             load_target, verification_contract)
 from ota_v2_product import (  # noqa: E402
     load_feature_contract,
     validate_control_tar,
@@ -26,10 +28,34 @@ COMMIT = re.compile(r"^[0-9a-f]{40}$")
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 FEATURES = ("airplay2", "tts", "wakeword", "stt", "assistant")
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def fail(message: str) -> None:
     raise SystemExit(f"ERROR: {message}")
+
+
+def release_rules_path(target: str) -> Path | None:
+    """Return the target's release rules module when its branch ships one."""
+    path = ROOT / "tools" / f"{target}_release_rules.py"
+    return path if path.is_file() and not path.is_symlink() else None
+
+
+def check_release_artifacts(target: str, artifacts: list[Path]) -> None:
+    """Run the target's release rules scan over the prepared assets."""
+    rules = release_rules_path(target)
+    if rules is None:
+        return
+    command = [
+        sys.executable, str(ROOT / "tools/check-release-components.py"),
+        "--target-rules", str(rules),
+    ]
+    for path in artifacts:
+        command.extend(["--artifacts", str(path)])
+    result = subprocess.run(command, text=True, capture_output=True)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        fail(f"release artifact gate failed: {detail}")
 
 
 def sha256(path: Path) -> str:
@@ -258,7 +284,7 @@ def main() -> int:
             record = ssh_files.get(path, {}) if isinstance(ssh_files, dict) else {}
             if record.get("sha256") != candidate[field]:
                 fail(f"candidate SSH manifest identity mismatch: {field}")
-    if "arm32_recovery_image_contract=PASS" not in verification.read_text(encoding="utf-8"):
+    if verification_contract(target) not in verification.read_text(encoding="utf-8"):
         fail("independent image verification did not pass")
 
     ota = sorted(run.glob("*.ota.tar"))
@@ -380,6 +406,7 @@ def main() -> int:
 
     sums = output / f"{prefix}-SHA256SUMS"
     sums.write_text("".join(f"{sha256(path)}  {path.name}\n" for path in sorted(copied)), encoding="ascii")
+    check_release_artifacts(target, sorted(copied))
     print(f"release_dir={output}")
     print(f"release_tag={release_tag}")
     print(f"asset_count={len(copied) + 1}")

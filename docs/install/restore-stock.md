@@ -4,6 +4,11 @@
 > (`biscuit`) units that run LibreEcho. This guide puts Amazon's Fire OS and
 > Alexa back. The bootloader stays unlocked; see
 > [What cannot be undone](#what-cannot-be-undone).
+>
+> The Echo Plus 2nd Gen (`lidar`) is not covered by this guide. Its boot chain
+> is installed through the MT8167 boot ROM, so return it to stock only from a
+> verified boot-chain backup and never restore `expdb` alone; see
+> [lidar.md](lidar.md#validation-and-recovery).
 
 **Test status:** the LibreEcho maintainers have not yet run this guide end to
 end on a LibreEcho unit ([#295](https://github.com/aslater3/LibreEcho/issues/295)).

@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -477,6 +478,52 @@ class Tests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             prepared, _ = installer._prepare(output, root / 'cache', plan['release'])
             self.assertEqual(prepared['release'], plan['release'])
+
+
+    def test_lidar_signed_dev_and_nightly_manifests_have_empty_amonet(self):
+        from build.tests.target_release_fixture import add_target_contract
+        for release_kind in ("development", "nightly"):
+            with self.subTest(release_kind=release_kind), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                run, commits = fixture(root)
+                add_target_contract(run, target="lidar")
+                from build.ci.target_registry import verification_contract
+                (run / "verify.log").write_text(
+                    f"{verification_contract('lidar')} status=PREPARED_NOT_FLASHED\n")
+                output = root / "release"
+                result = subprocess.run([
+                    sys.executable, str(SCRIPT),
+                    "--artifact-root", str(root),
+                    "--output-dir", str(output),
+                    "--product-commit", commits["product"],
+                    "--target", "lidar",
+                    "--release-kind", release_kind,
+                ], env={**os.environ, "LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256": digest(run / "ota-public-key.hex")},
+                    text=True, capture_output=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                bundle = next(output.glob("*-initial-install.tar"))
+                with tarfile.open(bundle) as archive:
+                    manifest = json.load(archive.extractfile("manifest.json"))
+                self.assertEqual(manifest["board"], "lidar")
+                self.assertEqual(manifest["amonet"], {})
+
+    def test_lidar_stable_initial_install_manifest_has_empty_amonet(self):
+        spec = importlib.util.spec_from_file_location("prepare_stable_release", ROOT / "build/ci/prepare-stable-release.py")
+        stable = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(stable)
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            boot = output / "boot.img"
+            boot.write_bytes(b"boot")
+            key = output / "ota-public-key.hex"
+            key.write_text("key\n")
+            prefix = "libreecho-lidar-v0.14.0"
+            for feature in FEATURES:
+                (output / f"{prefix}-{feature}.squashfs").write_bytes(b"payload")
+                (output / f"{prefix}-{feature}.manifest.json").write_text("{}\n")
+            manifest = stable.initial_install_manifest("radar-puffin-v0.14.0", boot, key, output, "lidar")
+        self.assertEqual(manifest["board"], "lidar")
+        self.assertEqual(manifest["amonet"], {})
 
 
 if __name__ == "__main__":

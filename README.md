@@ -24,22 +24,29 @@ voice, settings and home stay on the device (see
 
 ## Supported devices
 
-One release covers both models. The installer reads the device's fastboot
-product and picks the matching build automatically.
+One installer covers the two released models. It reads the device's fastboot
+product and picks the matching build automatically. The Echo Plus 2nd Gen is
+experimental: the web installer hides it, and it needs an explicit
+`--target lidar --accept-unaccepted-target` from the CLI.
 
-| Device | Target | Fastboot product | How it connects | Fastboot entry (stock device) |
+| Device | Target | Fastboot product | How it connects | Entry (stock device) |
 |---|---|---|---|---|
-| **Amazon Echo (2nd Gen)** | `radar_puffin` | `RADAR` | USB pins on the bottom: pogo-pin adapter or a soldered cable | Hold **Action** while plugging in power |
-| **Amazon Echo Dot (2nd Gen)** | `biscuit` | `BISCUIT` | Its own micro-USB port; no opening needed | Hold **Action** while plugging in the micro-USB cable |
+| **Amazon Echo (2nd Gen)** | `radar_puffin` | `RADAR` | USB pins on the bottom: pogo-pin adapter or a soldered cable | Fastboot: hold **Action** while plugging in power |
+| **Amazon Echo Dot (2nd Gen)** | `biscuit` | `BISCUIT` | Its own micro-USB port; no opening needed | Fastboot: hold **Action** while plugging in the micro-USB cable |
+| **Amazon Echo Plus (2nd Gen)** (experimental) | `lidar` | `LIDAR` | USB pads on the base board, as on the Echo 2nd Gen | MT8167 BROM: hold **Action** while plugging in power |
 
-Both models run the same kernel, system and features, with a speaker profile
-tuned for each. Echo Dot support is newer and has had less field testing than
-the Echo; please report Dot problems with a diagnostic bundle from
-**Settings**.
+The Echo and Echo Dot run the same system and feature set, with a kernel and
+speaker profile tuned for each. The Echo Plus runs the same system on an ARM64
+kernel with the shared ARM32 userspace. Its target descriptor keeps
+`hardware_accepted: false` until the acceptance test passes on hardware, so it
+is not a supported release target yet. If a model misbehaves, report it with a
+diagnostic bundle from **Settings**.
 
-The current stable release is
+The current stable release for the Echo and Echo Dot is
 [`radar-puffin-v0.14.4`](https://github.com/aslater3/LibreEcho/releases/tag/radar-puffin-v0.14.4)
-([release note](release/radar-puffin-v0.14.4.md)). See
+([release note](release/radar-puffin-v0.14.4.md)). Releases use the
+product-wide `radar-puffin-*` tag family, and each prepared target's assets are
+named `libreecho-<target>-*` (for Lidar, `libreecho-lidar-*`). See
 [the 0.14.0 release note](release/radar-puffin-v0.14.0.md) for what is new in
 the 0.14 line and the [changelog](CHANGELOG.md) for every release.
 
@@ -47,11 +54,14 @@ the 0.14 line and the [changelog](CHANGELOG.md) for every release.
 
 The complete procedure is the
 [Echo 2nd Gen one-shot installation guide](docs/install/README.md), which also
-covers the Echo Dot 2nd Gen. Read it before you start. The short version
-follows.
+covers the Echo Dot 2nd Gen and the experimental Echo Plus 2nd Gen. Read it
+before you start. The short version follows.
 
-**No shorting is needed.** Installation runs over USB fastboot from the stock
-bootloader.
+**No shorting is needed.** The Echo 2nd Gen and Echo Dot install over USB
+fastboot from the stock bootloader. A stock Echo Plus 2nd Gen has no fastboot:
+the installer prepares it from the MT8167 boot ROM with a chain built on your
+own machine from the unit's own donors, then continues from fastboot. That
+path is experimental and CLI-only until the acceptance test passes on hardware.
 
 ### 1. Get the host tools
 
@@ -63,7 +73,7 @@ sudo apt-get update
 sudo apt-get install adb fastboot e2fsprogs
 ```
 
-### 2. Connect the device in fastboot
+### 2. Connect the device
 
 - **Echo 2nd Gen:** remove only the outer cover on the base and seat a pogo-pin
   adapter on the six gold USB contacts. A printable keyed plug is in
@@ -74,6 +84,10 @@ sudo apt-get install adb fastboot e2fsprogs
   **Action** and plug the power in.
 - **Echo Dot 2nd Gen:** hold **Action** and plug a data-capable micro-USB cable
   from the computer into the Dot. The cable also powers it.
+- **Echo Plus 2nd Gen:** reach the USB pads on the base board as for the Echo
+  2nd Gen. Hold **Action** and plug the power adapter in; a stock unit appears
+  as an MT8167 boot-ROM device, and the installer runs the chain install before
+  the device reaches fastboot.
 
 A device that has already run LibreEcho (unlocked with Kaeru) ignores
 **Action**. Hold **Volume Down (−)** on its own instead. See
@@ -83,7 +97,8 @@ Check that the computer sees it:
 
 ```sh
 fastboot devices
-fastboot getvar product   # RADAR = Echo 2nd Gen, BISCUIT = Echo Dot 2nd Gen
+fastboot getvar product   # RADAR = Echo 2nd Gen, BISCUIT = Echo Dot 2nd Gen,
+                          # LIDAR = Echo Plus 2nd Gen after its chain install
 ```
 
 ### 3. Run the installer
@@ -101,22 +116,54 @@ verifies everything it downloads.
 
 **Locked (stock) devices** also need the Amonet unlock archive for their model,
 by Roger Ortiz ([@R0rt1z2](https://github.com/R0rt1z2)) and k4y0z (see
-[Credits](#credits)). LibreEcho does not redistribute it: supply the exact file and pass
-it with `--amonet-zip`. The installer checks its size and SHA-256 and refuses
-any other file.
+[Credits](#credits)). LibreEcho does not redistribute the archives: supply the
+exact file and pass it with `--amonet-zip`. The installer checks its size and
+SHA-256 and refuses any other file.
 
 | Device | Archive | SHA-256 |
 |---|---|---|
 | Echo 2nd Gen | `amonet-radar-v1.0.0.zip` | `ecdb07bc05a508532e5ffed77121592d492b1a91572839e0f17545421f398f1a` |
 | Echo Dot 2nd Gen | `amonet-biscuit-v2.0.0.zip` | `98297293701082bc7272efe077f941c56fc7b6e1f27ef6f2e93b6e4c6fc7b62d` |
 
+The Echo Plus 2nd Gen takes no ZIP. Pass `--build-lidar-chain` and the
+installer builds Kaeru and Koboreru on your machine from the unit's own `lk_a`
+and `tee1`, at the pinned Kaeru and Koboreru commits, then supplies the signed
+2019 preloader from your own BOOT0 backup when it matches the pinned digest (a
+unit that already carries the newer 2023 preloader is unsupported for now, and
+LibreEcho does not host or link the 2019 image). The build needs the Arm GNU
+Toolchain 15.2.Rel1 (both `arm-none-linux-gnueabihf-` and `arm-none-eabi-`),
+`git`, `make` and `python3` with `venv` and `pip`; the installer names any
+missing program before it clones anything. A unit is supported only when its
+BOOT0 holds the pinned 2019 preloader and its `lk_a` and `tee1` match a
+reviewed donor; no such unit has been confirmed yet. The installer checks the
+preloader against SHA-256
+`fb987ad9cd2af5e4d86e6476f1f154e555795d915d247a23110b80ed0363de45`
+before any write and never downloads or hosts it.
+
 ```sh
 ./run-one-shot.sh "$TAG" --amonet-zip ~/Downloads/amonet-biscuit-v2.0.0.zip \
   --fastboot-serial auto --slots both --execute-hardware
 ```
 
-The installer unlocks the device only if it is locked, formats userdata, writes
-and verifies both boot slots, installs the voice and media features, then opens
+A stock Echo Plus 2nd Gen also needs the target named explicitly, because the
+unit has no fastboot product to read until the chain is installed:
+
+```sh
+./run-one-shot.sh "$TAG" --target lidar \
+  --build-lidar-chain \
+  --accept-unaccepted-target \
+  --fastboot-serial auto --slots both --execute-hardware
+```
+
+`$TAG` is then a product-wide `radar-puffin-*` release tag; the Lidar assets are
+named `libreecho-lidar-*`. The installer runs the chain writer from the MT8167 BROM,
+which writes Kaeru into `expdb`, Koboreru into `tee1`, and the signed 2019
+preloader into BOOT0 area 1, sector 0 last; BOOT1 is never written. It then
+waits for `product=LIDAR` and installs LibreEcho like the other models.
+
+The installer unlocks the device only if it is locked (on a stock Echo Plus it
+installs the boot chain instead), formats userdata, writes and verifies both
+boot slots, installs the voice and media features, then opens
 the first-boot setup page at `http://127.0.0.1:18080/setup.html` over USB. If
 the connection is interrupted it can resume safely; read
 [Recovering from a forwarding failure](docs/install/README.md#recovering-from-a-forwarding-failure)
@@ -205,7 +252,8 @@ only records the choice and sends no health, usage or crash data. Details:
 | Status | Devices |
 |---|---|
 | **LibreEcho working** (MT8163) | Echo 2nd Gen (`radar` / Puffin), Echo Dot 2nd Gen (`biscuit`) |
-| **Next candidates** (MT8516 family) | Echo Dot 3rd Gen (`donut` / `crumpet`), Echo 3rd Gen (`pascal`), Echo Plus 2nd Gen (`lidar`), Echo Studio (`octave`) |
+| **Experimental** (MT8167, ARM64 kernel with ARM32 userspace) | Echo Plus 2nd Gen (`lidar`) |
+| **Next candidates** (MT8516 family) | Echo Dot 3rd Gen (`donut` / `crumpet`), Echo 3rd Gen (`pascal`), Echo Studio (`octave`) |
 
 Access to a device is not the same as a completed port: each new target still
 needs device-specific kernel, recovery, packaging and runtime validation.
@@ -269,8 +317,8 @@ Full third-party notices are in
 ## Support
 
 Use the [issue tracker](https://github.com/aslater3/LibreEcho/issues/new/choose)
-for reproducible bugs and hardware problems. Include the device model (Echo or
-Echo Dot), LibreEcho version, active slot, relevant logs or a diagnostic
+for reproducible bugs and hardware problems. Include the device model (Echo,
+Echo Dot or Echo Plus), LibreEcho version, active slot, relevant logs or a diagnostic
 bundle, and the smallest reliable reproduction. Do not include Wi-Fi passwords,
 API tokens, or private keys. For setup help, join us on
 [Discord](https://discord.gg/5zBcTWjU4H).

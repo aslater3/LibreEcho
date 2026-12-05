@@ -59,13 +59,15 @@
     "target_id": {
       "enum": [
         "radar_puffin",
-        "biscuit"
+        "biscuit",
+        "lidar"
       ]
     },
     "release_slug": {
       "enum": [
         "radar-puffin",
-        "biscuit"
+        "biscuit",
+        "lidar"
       ]
     },
     "display_name": {
@@ -79,7 +81,8 @@
       "items": {
         "enum": [
           "RADAR",
-          "BISCUIT"
+          "BISCUIT",
+          "LIDAR"
         ]
       }
     },
@@ -95,10 +98,16 @@
       "additionalProperties": false,
       "properties": {
         "defconfig": {
-          "const": "mt8163_arm32_defconfig"
+          "enum": [
+            "mt8163_arm32_defconfig",
+            "mt8167_arm64_defconfig"
+          ]
         },
         "dtb": {
-          "const": "mediatek/libreecho-radar-puffin.dtb"
+          "enum": [
+            "mediatek/libreecho-radar-puffin.dtb",
+            "mediatek/libreecho-lidar.dtb"
+          ]
         },
         "required_config": {
           "description": "Kernel Kconfig requirements specific to this target, as CONFIG symbol=value entries without the CONFIG_ prefix; build/build.sh asserts them after olddefconfig.",
@@ -121,15 +130,29 @@
       "additionalProperties": false,
       "properties": {
         "tools_profile": {
-          "const": "mt8163-arm32"
+          "enum": [
+            "mt8163-arm32",
+            "mt8167-arm64"
+          ]
+        },
+        "userspace_tools_profile": {
+          "type": "string",
+          "enum": [
+            "mt8163-arm32",
+            "mt8167-arm64"
+          ]
         },
         "dtb_verifier": {
-          "const": "radar_puffin"
+          "enum": [
+            "radar_puffin",
+            "lidar"
+          ]
         },
         "hw_profile": {
           "enum": [
             "radar_puffin@1",
-            "biscuit@0"
+            "biscuit@0",
+            "lidar@1"
           ]
         },
         "verification_contract": {
@@ -181,6 +204,9 @@
             "properties": {
               "defconfig": {
                 "const": "mt8163_arm32_defconfig"
+              },
+              "dtb": {
+                "const": "mediatek/libreecho-radar-puffin.dtb"
               }
             }
           },
@@ -241,6 +267,9 @@
             "properties": {
               "defconfig": {
                 "const": "mt8163_arm32_defconfig"
+              },
+              "dtb": {
+                "const": "mediatek/libreecho-radar-puffin.dtb"
               }
             }
           },
@@ -255,6 +284,74 @@
               },
               "hw_profile": {
                 "const": "biscuit@0"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "target_id": {
+            "const": "lidar"
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "soc": {
+            "const": "mt8167"
+          },
+          "arch": {
+            "const": "arm64"
+          },
+          "layout_profiles": {
+            "const": [
+              "kaeru"
+            ]
+          },
+          "release_slug": {
+            "const": "lidar"
+          },
+          "display_name": {
+            "const": "Amazon Echo Plus (2nd Gen)"
+          },
+          "fastboot_products": {
+            "const": [
+              "LIDAR"
+            ]
+          },
+          "kernel": {
+            "type": "object",
+            "properties": {
+              "defconfig": {
+                "const": "mt8167_arm64_defconfig"
+              },
+              "dtb": {
+                "const": "mediatek/libreecho-lidar.dtb"
+              }
+            }
+          },
+          "platform": {
+            "type": "object",
+            "required": [
+              "userspace_tools_profile"
+            ],
+            "properties": {
+              "tools_profile": {
+                "const": "mt8167-arm64"
+              },
+              "userspace_tools_profile": {
+                "const": "mt8163-arm32"
+              },
+              "dtb_verifier": {
+                "const": "lidar"
+              },
+              "hw_profile": {
+                "const": "lidar@1"
               }
             }
           }
