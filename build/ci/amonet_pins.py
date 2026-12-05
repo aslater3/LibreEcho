@@ -18,7 +18,11 @@ def load_pins() -> dict:
 
 def amonet_record(target: str) -> dict:
     """Manifest record for one target: archive identity only, no hash/version pin for the payload."""
-    pin = load_pins()["targets"][target]
+    pin = load_pins()["targets"].get(target)
+    # A target may ship without an Amonet ZIP because its device is already
+    # Kaeru fastboot. The installer reads an empty record as "no payload".
+    if pin is None:
+        return {}
     return {
         "archive": pin["archive"],
         "archive_sha256": pin["archive_sha256"],

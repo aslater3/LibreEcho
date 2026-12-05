@@ -1,13 +1,21 @@
 # LibreEcho installation guide
 
-> For Amazon Echo 2nd generation (`radar_puffin`, MT8163) and Echo Dot 2nd
-> generation (`biscuit`). The procedure uses USB fastboot on the stock device.
-> **No shorting is needed.** On the Echo 2nd Gen you only need to reach the USB
-> pins on the bottom of the device and enter fastboot. The Echo Dot 2nd Gen
-> connects through its own micro-USB port and enters fastboot the same way.
-> Which button you hold while plugging in depends on the bootloader: **Action**
-> on a stock device, **Volume Down (−)** on a device that is already unlocked
-> (Kaeru). See [Which button to hold](#which-button-to-hold).
+> For Amazon Echo 2nd generation (`radar_puffin`, MT8163), Echo Dot 2nd
+> generation (`biscuit`) and Echo Plus 2nd generation (`lidar`, MT8167).
+> **No shorting is needed.** The Echo 2nd Gen and Echo Dot use USB fastboot on
+> the stock device: reach the USB pins on the bottom of the Echo, or use the
+> Dot's own micro-USB port, then enter fastboot. A stock Echo Plus 2nd Gen has
+> no fastboot; the installer starts it in the MT8167 boot ROM (BROM) and builds
+> the chain from the unit's own donors first. Which button you hold while
+> plugging in depends on the bootloader: **Action** on a stock device,
+> **Volume Down (−)** on an Echo or Echo Dot that is already unlocked (Kaeru).
+> See [Which button to hold](#which-button-to-hold).
+>
+> **Echo Plus 2nd Gen (`lidar`) is experimental.** The target descriptor sets
+> `hardware_accepted: false` until the acceptance test passes on hardware, so
+> no stable release includes it and the web installer hides it. Install it only
+> from the CLI with an explicit `--target lidar`, on a unit you can replace.
+> Lidar differences are collected in [lidar.md](lidar.md).
 
 ## Safety first
 
@@ -23,10 +31,11 @@
 
 ## Supported targets
 
-| Device | Target | Amonet archive | Accepted LK build |
+| Device | Target | Boot-chain input | Accepted LK build |
 |---|---|---|---|
-| Echo 2nd Gen | `radar_puffin` | `amonet-radar-v1.0.0.zip` | `59779ca-20220524_183401`, `63cb91b-20221007_072309`, `63cb91b-20221007_073612` |
-| Echo Dot 2nd Gen | `biscuit` | `amonet-biscuit-v2.0.0.zip` | Any; `63cb91b-20221007_072309` uses its reviewed payload, other builds the default `fastbrick.img` |
+| Echo 2nd Gen | `radar_puffin` | `--amonet-zip` with `amonet-radar-v1.0.0.zip` | `59779ca-20220524_183401`, `63cb91b-20221007_072309`, `63cb91b-20221007_073612` |
+| Echo Dot 2nd Gen | `biscuit` | `--amonet-zip` with `amonet-biscuit-v2.0.0.zip` | Any; `63cb91b-20221007_072309` uses its reviewed payload, other builds the default `fastbrick.img` |
+| Echo Plus 2nd Gen (experimental) | `lidar` | `--build-lidar-chain` (builds from the unit's own donors) | Not applicable; the chain writer runs from BROM |
 
 Biscuit accepts any LK build the device reports. The reviewed build
 `63cb91b-20221007_072309` uses its own payload; any other build uses the
@@ -34,13 +43,74 @@ archive's default `fastbrick.img`. If the device reports no LK build (an empty
 `lk_build_desc`), the installer stops before any write. The Echo 2nd Gen
 accepts only the builds listed in its row.
 
+### Echo Plus 2nd Gen (`lidar`, experimental)
+
+> **Experimental.** The target descriptor sets `hardware_accepted: false`, so
+> stable publication excludes it and the web installer hides it. The boot-chain
+> preparation for a stock unit has passed host tests only. Install from the CLI
+> with an explicit `--target lidar`, on a unit you can replace.
+
+The Echo Plus 2nd Gen does not use an Amonet ZIP, and no stock Lidar boots to
+fastboot: the MT8167 BROM flow converts the chain first. The installer can
+build the chain itself from the unit's own `lk_a` and `tee1` readbacks, at the
+pinned Kaeru and Koboreru commits. Pass `--build-lidar-chain`; the installer
+backs up the boot chain, proves a restore, then builds into a host directory
+under the state root:
+
+- `lidar-kaeru.bin`, Kaeru built from the unit's `lk_a`;
+- `tee-payload.bin`, Koboreru built from the unit's `tee1`;
+- `preloader.img`, the signed 2019 preloader for boot area 1;
+- the amonet `modules/` and `brom-payload/` tree that runs the BROM flow.
+
+The build needs the Arm GNU Toolchain 15.2.Rel1 for x86_64 (both
+`arm-none-linux-gnueabihf-` and `arm-none-eabi-` on `PATH`), `git`, `make` and
+`python3` with `venv` and `pip`. The installer refuses before cloning anything
+when one is missing and names it. The source commits are pinned in the
+installer; the donors are checked against the reviewed digests before either
+image is built.
+
+Use the 2019 preloader already in the unit's BOOT0. The installer takes it
+from your backup when it matches the pinned digest. A unit is supported only
+when its BOOT0 holds the pinned 2019 preloader and its `lk_a` and `tee1` match
+a reviewed donor; no such unit has been confirmed yet.
+If the unit's BOOT0 holds another preloader generation, the installer refuses
+unless you pass `--lidar-preloader PATH` with your own copy of the pinned 2019
+preloader. You supply that file yourself: LibreEcho does not provide it, and
+these docs do not say where to get it. The installer checks the file against the
+pinned SHA-256 before anything else runs, and logs only its digest. The 2023
+build cannot take its place: it enforces RPMB anti-rollback, and the chain only
+writes the 2019 preloader. Writing any other preloader generation can brick the
+chain against RPMB.
+
+The development unit shipped with the 2023 preloader and was converted to the
+2019 build through a reference kit. That one run is the only hardware evidence
+for the conversion so far; the port plan records it under "Preloader route
+decision" (tracked in [issue #394](https://github.com/aslater3/LibreEcho/issues/394)).
+
+Build on the host during the install:
+
+```sh
+./run-one-shot.sh "$TAG" --target lidar \
+  --build-lidar-chain \
+  --accept-unaccepted-target \
+  --fastboot-serial auto --slots both --execute-hardware
+```
+
+The installer checks that each chain file is a non-empty regular file, checks
+the preloader digest, asks you to put the unit in BROM, runs the chain writer,
+requires its final `AMONET LIDAR CHAIN WRITTEN` line, and
+then waits for Kaeru fastboot to report product `LIDAR`. A unit that already
+runs the Kaeru chain skips `--build-lidar-chain` but still needs
+`--accept-unaccepted-target`. Where Lidar differs from the other targets,
+[lidar.md](lidar.md) has the detail.
+
 ## Equipment
 
 ### Required
 
 - Data-capable USB cable
-- **Echo 2nd Gen only:** a way to reach the USB pins on the bottom — a pogo-pin
-  adapter, or a USB cable soldered to the pads (see
+- **Echo 2nd Gen and Echo Plus 2nd Gen:** a way to reach the USB pins on the
+  bottom: a pogo-pin adapter, or a USB cable soldered to the pads (see
   [Connect the device](#2-connect-the-device))
 - `adb` and `fastboot` (Debian/Ubuntu packages: `adb` and `fastboot`)
 - `bash`, `curl`, and Python 3
@@ -48,7 +118,11 @@ accepts only the builds listed in its row.
 - The published **initial-install bundle** for the target and its matching
   SHA-256 file
 - **Only if the device is locked:** the pinned Amonet ZIP for your target (see
-  [Run the installer](#3-run-the-installer)). LibreEcho does not redistribute it.
+  [Run the installer](#3-run-the-installer)). LibreEcho does not redistribute
+  it.
+- **Only for a stock Echo Plus 2nd Gen:** the chain is built on the host from
+  the unit's own donors (see [Run the installer](#3-run-the-installer));
+  LibreEcho does not redistribute its images.
 
 On Debian/Ubuntu, install the host tools before starting the installer:
 
@@ -195,33 +269,65 @@ Nothing needs to be shorted.
 A Dot that already runs LibreEcho can also start from ADB (`adb devices`); the
 installer moves it to fastboot itself.
 
+### Echo Plus 2nd Gen (`lidar`)
+
+The Echo Plus 2nd Gen has no external USB port. You reach the USB pads on the
+base board, the same way as on the Echo 2nd Gen above. A stock unit has no
+fastboot: the stock MT8167 bootloader does not provide it, so a fresh install
+starts in the boot ROM (BROM) instead and the installer drives every stage
+from there.
+
+**Enter BROM.**
+
+1. Unplug the Echo's power adapter.
+2. Connect the USB pads to the computer.
+3. Press and hold the **Action** button and plug the power adapter in while
+   still holding it.
+4. Check that the computer sees the MediaTek BROM USB device:
+
+   ```sh
+   lsusb
+   ```
+
+   A unit in BROM enumerates as `0e8d:0003`; a normal boot enumerates
+   `0e8d:2000` instead. If nothing is listed, unplug the power, re-seat the
+   pins or cable, and repeat. Do not probe a powered board.
+
+Release the button once the device is listed. After the chain install, hold
+the **Action** button at power-on to reach Kaeru fastboot, where `fastboot
+getvar product` answers `LIDAR`.
+
 ### Which button to hold
 
 The button that opens fastboot depends on which bootloader the device has.
 
 | Device state | Hold while powering on | Result |
 |---|---|---|
-| Stock (never unlocked) | **Action** | Fastboot |
-| Unlocked with Kaeru (any device that has run LibreEcho, including every 0.13 → 0.14 reinstall) | **Volume Down (−)** only | Fastboot |
-| Unlocked with Kaeru | **Volume Up (+)** only | Recovery |
-| Unlocked with Kaeru | Volume Up and Volume Down together | Normal boot (ignored) |
+| Echo or Echo Dot, stock (never unlocked) | **Action** | Fastboot |
+| Echo or Echo Dot, unlocked with Kaeru (any device that has run LibreEcho, including every 0.13 → 0.14 reinstall) | **Volume Down (−)** only | Fastboot |
+| Echo or Echo Dot, unlocked with Kaeru | **Volume Up (+)** only | Recovery |
+| Echo or Echo Dot, unlocked with Kaeru | Volume Up and Volume Down together | Normal boot (ignored) |
+| Echo Plus 2nd Gen, stock | **Action** | MT8167 BROM |
+| Echo Plus 2nd Gen, after the chain install | **Action** | Kaeru fastboot |
 
-On an unlocked device, holding **Action** does nothing and the Echo boots
-normally. Hold **only** Volume Down; holding both volume buttons cancels the
-request. If you are unsure which state the device is in, try Volume Down first,
-then Action.
+On an unlocked Echo or Echo Dot, holding **Action** does nothing and the device
+boots normally. Hold **only** Volume Down; holding both volume buttons cancels
+the request. If you are unsure which state the device is in, try Volume Down
+first, then Action.
 
 Once the device is listed, `fastboot oem kaeru-version` answers on an unlocked
 device and fails on a stock one, and `fastboot getvar boot-reason` reports
 `Volume Keys` when the button was what selected fastboot.
 
-### Both models
+### All models
 
 The installer reads the device's fastboot product to confirm the target.
 
 **Only if the device is locked**, download the matching Amonet ZIP and keep it
 unmodified. The installer checks its size and SHA-256, and extracts only the
-payload for the device's LK build.
+payload for the device's LK build. A stock Echo Plus 2nd Gen has no fastboot
+and does not use a ZIP: its chain is built on the host as described below, and
+the installer runs that chain's BROM flow instead of a fastbrick write.
 
 ### Echo 2nd Gen on the old boot chain (Kaeru migration)
 
@@ -279,6 +385,26 @@ If the device is locked, add the Amonet ZIP:
   --fastboot-serial auto --slots both --execute-hardware
 ```
 
+If the target is a stock Echo Plus 2nd Gen, add the chain build option and the
+explicit target:
+
+```sh
+./run-one-shot.sh "$TAG" --target lidar \
+  --build-lidar-chain \
+  --accept-unaccepted-target \
+  --fastboot-serial auto --slots both --execute-hardware
+```
+
+`$TAG` must be a product-wide `radar-puffin-*` release tag: `radar-puffin-v*`,
+`radar-puffin-build-*` or `radar-puffin-nightly-*`. The Lidar assets are named
+`libreecho-lidar-*`. On a stock unit the installer checks the chain directory,
+runs its chain writer from the MT8167 BROM (it writes Kaeru into `expdb`,
+Koboreru into `tee1`, and the signed 2019 preloader into BOOT0 area 1, sector 0
+last; BOOT1 is never written), requires the final `AMONET LIDAR CHAIN WRITTEN`
+line, waits for Kaeru fastboot to report product `LIDAR`, and then flashes
+LibreEcho into both boot slots and userdata. A unit already on the Kaeru chain
+starts in fastboot and skips the chain steps.
+
 The installer:
 
 1. Verifies the release and the installer checksum.
@@ -286,7 +412,12 @@ The installer:
 3. If the bootloader is unlocked, skips the unlock step. If it is locked,
    selects the payload for the device's `lk_build_desc` (on the Echo Dot, the
    default payload when the build has no reviewed mapping), verifies it, and
-   sends it with `fastboot flash brick`.
+   sends it with `fastboot flash brick`. On a stock Echo Plus 2nd Gen there is
+   no fastboot yet: the installer backs up the boot chain, builds the chain
+   from the unit's own donors with `--build-lidar-chain`, runs its writer over
+   the MT8167 BROM,
+   checks for the final `AMONET LIDAR CHAIN WRITTEN` line, and waits for Kaeru
+   fastboot to report `LIDAR`.
 4. Formats userdata, flashes both verified boot slots, reboots, and waits for
    ADB.
 5. Verifies boot readback, stages the feature payloads, and creates the
@@ -300,7 +431,9 @@ intact.
 
 Never run the installer on a device whose product does not match the release
 target. Use the device's own fastboot product; do not pass `--target` to
-override a mismatch.
+override a mismatch. The one exception is a stock Echo Plus 2nd Gen, which has
+no fastboot identity until the chain is installed; there `--target lidar` names
+the model the release is for.
 
 ## 4. Watch the output
 
@@ -518,6 +651,16 @@ reinstall with `--reinstall`, the board's `--target` and a new `--install-id`
 
 Pass the pinned archive with `--amonet-zip`. The installer requires it only when
 `unlock_status` is not `true`.
+
+### The Lidar unit is stock and no chain was provided
+
+Pass `--build-lidar-chain` to build the chain here from the unit's own `lk_a`
+and `tee1`. The installer requires it only for a stock
+Lidar unit; a unit that already answers `fastboot oem kaeru-version` does not
+need it. `--build-lidar-chain` also needs the Arm GNU Toolchain 15.2.Rel1
+(both `arm-none-linux-gnueabihf-` and `arm-none-eabi-`), `git`, `make` and
+`python3` with `venv` and `pip`; the installer names any missing program before
+it clones or writes anything.
 
 ### The Amonet ZIP is refused
 

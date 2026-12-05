@@ -12,7 +12,7 @@
       "soc": "mt8167",
       "kernel_arch": "arm64",
       "userspace_arch": "arm32",
-      "targets": [],
+      "targets": ["lidar"],
       "enabled": true
     }
   }

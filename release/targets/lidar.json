@@ -1,0 +1,49 @@
+{
+  "schema": "libreecho-target-v1",
+  "soc": "mt8167",
+  "arch": "arm64",
+  "kernel": {
+    "defconfig": "mt8167_arm64_defconfig",
+    "dtb": "mediatek/libreecho-lidar.dtb",
+    "required_config": [
+      "USB_CONFIGFS_ACM=y",
+      "USB_CONFIGFS_NCM=y",
+      "REGULATOR_RT5739=y",
+      "MT7668_SDIO=y",
+      "BT_MTKSDIO=y",
+      "AMZ_PRIVACY=y",
+      "LEDS_IS31FL32XX=y",
+      "FILE_LOCKING=y",
+      "INOTIFY_USER=y",
+      "IP_MULTICAST=y",
+      "BLK_DEV_LOOP=y",
+      "SQUASHFS_LZ4=y",
+      "SND_SOC_MT8516=y",
+      "SND_SOC_MT8516_AMAZON_LIDAR=y"
+    ]
+  },
+  "layout_profiles": [
+    "kaeru"
+  ],
+  "features": [
+    "airplay2",
+    "assistant",
+    "stt",
+    "tts",
+    "wakeword"
+  ],
+  "hardware_accepted": false,
+  "target_id": "lidar",
+  "release_slug": "lidar",
+  "display_name": "Amazon Echo Plus (2nd Gen)",
+  "fastboot_products": [
+    "LIDAR"
+  ],
+  "platform": {
+    "tools_profile": "mt8167-arm64",
+    "userspace_tools_profile": "mt8163-arm32",
+    "dtb_verifier": "lidar",
+    "hw_profile": "lidar@1",
+    "verification_contract": "lidar_recovery_image_contract=PASS"
+  }
+}

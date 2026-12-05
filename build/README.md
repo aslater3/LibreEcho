@@ -102,3 +102,167 @@ source identities, OTA hash, public key, feature payload hashes, installer
 bundle, release notes, and complete `SHA256SUMS`. It does not flash hardware or
 claim runtime acceptance. Configure the protected environment secret and
 approval rules before attempting a stable dispatch.
+
+## Building Lidar
+
+Lidar is the Echo Plus (2nd Gen), SoC MT8167, and is the first ARM64 target:
+`release/targets/lidar.json` declares `arch: arm64` with
+`platform.tools_profile: mt8167-arm64` for the image tools and
+`platform.userspace_tools_profile: mt8163-arm32` for the shared userspace
+stack. `build.sh` therefore packages the boot image with the ARM64 builder and
+verifier while every ARM32 userspace component still comes from the
+`mt8163-arm32` recipes. Lidar is experimental: the descriptor keeps
+`hardware_accepted: false` until the acceptance test passes on hardware, so the
+stable release path refuses it. Build Lidar locally, or publish it only as a
+dev/nightly build; the CLI installer takes such a build with an explicit
+`--target lidar`. A Lidar build compiles its own ARM64 kernel, so it runs as
+its own build (a target set cannot mix it with the MT8163 targets). The steps
+below build the same image on a local host.
+
+The build is self-contained per run but writes no state into the checkout.
+Everything lives under `LIBREECHO_BUILD_ROOT`, `LIBREECHO_KERNEL_OUT`, and
+`LIBREECHO_PRIVATE_ROOT`, all of which must be outside the Git trees.
+
+### Prerequisites
+
+- A Linux x86_64 host. Host tools: `bash`, `python3` (3.11), `git`, `curl`,
+  `dpkg-deb`, `sha256sum`, `binutils` (`readelf`), a device-tree compiler
+  (`dtc`) and `fdtget` for the DTB contract, and the usual C build tools for
+  the userspace recipes.
+- This Product checkout, plus sibling checkouts of Platform
+  (`LIBREECHO_TOOLING_SRC`, which must provide `tools/mt8167-arm64` and
+  `tools/mt8163-arm32`), the LibreEcho kernel (`LIBREECHO_KERNEL_SRC`), and the
+  UI (`LIBREECHO_UI_SRC`).
+- The same pinned toolchain and component roots the hosted job passes.
+  `build.sh` fails closed on any missing variable; the canonical exhaustive
+  list is the "Build image and features" env block in
+  `.github/workflows/build-release.yml`. The ones a local run must provide:
+  - Kernel and userspace compilers: `LIBREECHO_AARCH64_CROSS` (the ARM64
+    kernel cross, `.../usr/bin/aarch64-linux-gnu-`), `CROSS` (ARMHF glibc
+    cross prefix), `LIBREECHO_UI_CROSS`,
+    `LIBREECHO_CORE_RUNTIME_SYSROOT`, `LIBREECHO_CORE_GCC_LIBDIR`,
+    `LIBREECHO_MUSL_CROSS_PREFIX`, `LIBREECHO_MUSL_SYSROOT`, `AUDIO_CC`.
+  - OTA toolchain: `LIBREECHO_OTA_MUSL_NATIVE_ROOT`,
+    `LIBREECHO_OTA_MUSL_SYSROOT`.
+  - Pinned source archives: `LIBREECHO_BUSYBOX_SOURCE_ARCHIVE`,
+    `LIBREECHO_MUSL_SOURCE_ARCHIVE`,
+    `LIBREECHO_WPA_SUPPLICANT_SOURCE_ARCHIVE`,
+    `LIBREECHO_LIBNL_SOURCE_ARCHIVE`,
+    `LIBREECHO_WIRELESS_TOOLS_SOURCE_ARCHIVE`,
+    `LIBREECHO_WIRELESS_REGDB_SOURCE_ARCHIVE`,
+    `LIBREECHO_LIBSODIUM_SOURCE_ARCHIVE`,
+    `LIBREECHO_MBEDTLS_SOURCE_ARCHIVE`, `LIBREECHO_OPUS_ARCHIVES_DIR`,
+    `LIBREECHO_MBEDTLS_BUILD_PYTHON`.
+  - `adbd`: `LIBREECHO_ADBD_SOURCE` (AOSP `system/core`) and
+    `LIBREECHO_ADBD_KERNEL_HEADERS` (exported Linux UAPI tree).
+  - AirPlay and feature models: `LIBREECHO_AIRPLAY_SYSROOT`, plus the
+    Sherpa/ONNX Runtime/Flite/eSpeak/Speex roots named in the workflow env
+    block; v3 ships all five features, so all of them are required.
+- A staged public input tree (`LIBREECHO_INPUTS_ROOT`) containing the pinned
+  archives and their `SHA256SUMS`; the MT7668 firmware pair
+  (`mt7668pr2h.bin`, `LICENCE.mediatek`) is part of the public inventory and
+  is fetched with the rest.
+
+### Environment
+
+Build-state and input roots:
+
+- `LIBREECHO_BUILD_ROOT` (required): external build state. Holds `work/`
+  (component builds), `generated/`, `out/runs/` (one immutable run per build),
+  and the default component cache. Never inside the repository.
+- `LIBREECHO_KERNEL_OUT` (required): out-of-tree kernel build directory, also
+  outside the source trees. Reused incrementally between runs.
+- `LIBREECHO_PRIVATE_ROOT` (required): external private directory, forced to
+  mode 0700. Holds the local Wi-Fi profile (`wpa_supplicant.conf`) and the
+  default OTA signing key path.
+- `LIBREECHO_INPUTS_ROOT` (required in practice for local builds): staged
+  public inputs and `SHA256SUMS`; defaults to `build/inputs`, which is the
+  inventory, not a staged tree, so point it at the fetched dependencies.
+- `LIBREECHO_TOOLING_SRC`, `LIBREECHO_KERNEL_SRC`, `LIBREECHO_UI_SRC`
+  (required): the Platform, kernel, and UI checkouts named above.
+
+Lidar image and OTA inputs:
+
+- `LIBREECHO_LIDAR_WIFI_PATCH` and `LIBREECHO_LIDAR_WIFI_LICENCE`: the pinned
+  public MT7668 firmware pair. These default to the fetched public inputs and
+  must be byte-identical to them; the build generates its own MediaTek header
+  and appends the Lidar DTB as the only tree, so it reads no Amazon boot
+  bytes. The stock `boot_a` readback is not a build input.
+- `LIBREECHO_OTA_SIGNING_KEY` (required, owner-only): hex Ed25519 seed used to
+  sign the v3 OTA bundle. It is a private key and must never be committed or
+  shared. Defaults to `$LIBREECHO_PRIVATE_ROOT/ota-signing-key.hex`.
+- `LIBREECHO_OTA_PUBLIC_KEY` (Lidar only; required for a lab key): the hex public key
+  corresponding to the signing key. It is installed into the image and
+  published with the bundle, so a build refuses to proceed unless its hash
+  matches the expected key. Radar and biscuit ignore it. When unset, build.sh
+  uses the Platform `mt8163-arm32/ota/ota-public-key.hex` release key.
+- `LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256` (required): the SHA-256 of the
+  public key file. This pins the release key independently of the files on
+  disk and makes an accidental key rotation fail closed.
+- `LIBREECHO_OTA_RELEASE` (required): the release version the OTA catalog
+  records.
+- `LIBREECHO_TARGET_RELEASE_TAG` (required): the release tag the target
+  manifest and OTA catalog bind. For Lidar the asset prefix becomes
+  `libreecho-lidar-<tag>`; it must be stable per build.
+
+Boot discovery runtime: the shared mDNS runtime is a boot-contained
+dependency. The hosted job builds and verifies it separately; locally, leave
+`LIBREECHO_MDNS_RUNTIME_ROOT`, `LIBREECHO_MDNS_RUNTIME_SOURCE_MAP`, and
+`LIBREECHO_MDNS_RUNTIME_MANIFEST_SHA256` unset and `build.sh` invokes
+`build/ci/build-mdns-runtime.sh`. That script fetches the lock-pinned ARMHF
+packages by exact URL, re-hashes each against
+`build/inputs/mdns-packages.lock.json`, extracts them with the Platform
+builder, verifies the runtime with the Platform verifier, and records the
+corresponding-source and notice closure. Its output directory holds
+`runtime/`, `mdns-runtime-provenance.json`, and `outputs.env`; sourcing the
+last one supplies the three variables. Set `LIBREECHO_MDNS_PACKAGE_ARCHIVES`
+to reuse an archive cache so a later build needs no network.
+
+Product defaults worth knowing: `--profile ota` selects the production
+service profile, and for an ARM64 target `build.sh` defaults to
+`LIBREECHO_OTA_FORMAT=v3` and `LIBREECHO_OTA_SIGNING_MODE=local`. v3 requires
+the complete five-feature catalog (airplay2, assistant, stt, tts, wakeword),
+so the feature inputs must all be present.
+
+### Command
+
+`LIBREECHO_BUILD_ROOT` and `LIBREECHO_PRIVATE_ROOT` must stay outside every
+source tree. Keep a parent workspace directory that holds the LibreEcho
+checkout as a sibling, and point both variables at paths under that parent:
+
+```sh
+# Parent workspace, for example /srv/libreecho-work. It contains the
+# LibreEcho checkout; the build and private roots sit beside it, not inside it.
+export LIBREECHO_WORKSPACE=/srv/libreecho-work
+
+export LIBREECHO_BUILD_ROOT=$LIBREECHO_WORKSPACE/product-build
+export LIBREECHO_KERNEL_OUT=$LIBREECHO_BUILD_ROOT/kernel
+export LIBREECHO_PRIVATE_ROOT=$LIBREECHO_WORKSPACE/private
+export LIBREECHO_INPUTS_ROOT=$LIBREECHO_WORKSPACE/inputs/public-deps
+export LIBREECHO_OTA_SIGNING_KEY=$LIBREECHO_PRIVATE_ROOT/ota-signing-key.hex
+export LIBREECHO_OTA_PUBLIC_KEY=$LIBREECHO_PRIVATE_ROOT/keys/ed25519-public.hex
+export LIBREECHO_OTA_RELEASE=<x.y.z>
+export LIBREECHO_TARGET_RELEASE_TAG=radar-puffin-build-<sha7>-<id16>-<build16>
+export LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256=<sha256 of the public key file>
+# ...plus the toolchain, source-archive, and feature inputs listed above.
+
+"$LIBREECHO_WORKSPACE"/LibreEcho/build/build.sh --target lidar --profile ota --no-publish
+```
+
+### Outputs
+
+Everything lands in one immutable run directory,
+`$LIBREECHO_BUILD_ROOT/out/runs/<run>/`:
+
+- `boot.img` and `boot.ramdisk.cpio.xz`: the verified Lidar boot image and
+  its ramdisk, built and independently re-verified by the MT8167 tools.
+- `feature-candidate-catalog.json`, `target.manifest`, and `ota-assets/`: the
+  five-feature catalog, the per-target manifest, and the feature payloads the
+  OTA references.
+- `ota-public-key.hex` and `libreecho-<run>.ota.tar`: the published key and
+  the signed v3 OTA bundle. The bundle hash is recorded in the run record
+  (`CURRENT.candidate`) rather than written as a sidecar file.
+- `manifest.json`, `component-identities.log`, and `CURRENT.candidate`: the
+  component provenance and the run record. `--no-publish` deliberately leaves
+  the canonical `out/CURRENT` and `out/current` untouched, because legacy
+  publication is Radar-only.

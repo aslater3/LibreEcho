@@ -82,11 +82,29 @@ the release notes and embedded legal text; they are not hidden behind the MIT
 license used by LibreEcho-authored product code. Do not describe a
 `community-noncommercial` release as permitting unrestricted commercial reuse.
 
-Amonet support remains an external user-supplied integration. LibreEcho does not
-publish upstream Amonet archives, signed vendor boot-chain partitions, wrapper
-images, or owner-device connectivity firmware. The pinned archive digests live in
-`release/amonet-pins.json`; the operator supplies the exact ZIP with `--amonet-zip`
-only for locked devices.
+Amonet support remains an external user-supplied integration. LibreEcho does
+not publish upstream Amonet archives, signed Amazon boot-chain partitions, or
+wrapper images. The Echo 2nd Gen and Echo Dot 2nd Gen take an operator-supplied,
+pinned Amonet ZIP with `--amonet-zip`; its digests live in
+`release/amonet-pins.json`. The Echo Plus 2nd Gen (`lidar`) does not use a ZIP:
+the installer builds Kaeru and Koboreru on the host from the unit's own `lk_a`
+and `tee1` at the pinned Kaeru and Koboreru commits (`--build-lidar-chain`).
+It supplies the signed 2019 preloader from the unit's own BOOT0 backup
+when it matches the pinned digest. A unit is supported only when its BOOT0
+holds the pinned 2019 preloader and its `lk_a` and `tee1` match a reviewed
+donor; no such unit has been confirmed yet. If the unit's BOOT0 holds another
+generation, for example the newer 2023 preloader, the owner must pass their own
+2019 copy with `--lidar-preloader PATH`; LibreEcho does not host or link it, and
+the 2023 build cannot take its place. The host build needs the
+Arm GNU Toolchain 15.2.Rel1 (both `arm-none-linux-gnueabihf-` and
+`arm-none-eabi-`), `git`, `make` and `python3` with `venv` and `pip`.
+It checks the preloader against the pinned
+SHA-256 `fb987ad9cd2af5e4d86e6476f1f154e555795d915d247a23110b80ed0363de45`
+before any write, and never hosts the image. The stock `lk_a` and `tee1`
+donors must match a reviewed digest in `release/lidar-donors.json`; an unknown
+firmware build is refused before the chain is built or written. A unit already
+running Kaeru skips `--build-lidar-chain` but still needs
+`--accept-unaccepted-target`.
 
 ## Generate a release record
 
