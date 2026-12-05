@@ -1,14 +1,19 @@
 # Multi-target release scaffolding
 
 This cycle packages `radar_puffin` (Echo 2nd Gen) and `biscuit` (Echo Dot 2nd
-Gen) at **code parity**. Both use the same ARM32 kernel defconfig, Radar DTB,
-userspace, feature payloads, and audio. No Biscuit DTS or tuning is introduced
-here.
+Gen) at **code parity**, and adds `lidar` (Echo Plus 2nd Gen) as an
+experimental target. Radar and Biscuit share the same ARM32 kernel defconfig,
+Radar DTB, userspace, feature payloads, and audio. Lidar ships the same shared
+ARM32 userspace and feature payloads on its own MT8167 ARM64 kernel and DTB, so
+code parity is asserted across all targets while kernel inputs are compared
+only within one kernel build.
 
 Each target descriptor's `hardware_accepted` boolean is the maintainer's
 acceptance decision for that board. Build metadata (`*-build.json`) copies it
 verbatim, and the browser installer installs only builds whose metadata says
-`true`. As of 0.14.0 both targets are set to `true` by maintainer decision.
+`true`. Radar and Biscuit are `true`; Lidar stays `false` until the acceptance
+test passes on hardware, so stable publication and the web installer exclude
+it. Lidar is installable only from the CLI with an explicit `--target lidar`.
 
 ## Target authority and build selection
 
@@ -18,12 +23,15 @@ verbatim, and the browser installer installs only builds whose metadata says
 ```sh
 python3 build/ci/validate-targets.py --targets radar_puffin,biscuit
 build/ci/build-public-release.sh --targets radar_puffin,biscuit --no-publish
+# Lidar compiles a different kernel, so it is a separate build:
+python3 build/ci/validate-targets.py --targets lidar
+build/ci/build-public-release.sh --targets lidar --no-publish
 # Existing single-target callers still default to Radar:
 build/build.sh --target radar_puffin --no-publish
 ```
 
 The hosted `targets` input defaults to `radar_puffin`. Unknown, empty,
-whitespace-padded, and duplicate selections fail closed. The descriptor digest
+whitespace-padded, duplicate, and cross-kernel selections fail closed. The descriptor digest
 is SHA-256 over UTF-8 JSON with sorted keys and separators `(',', ':')`, without
 an ending newline. New candidate records and prepared `build.json` bind
 `board=<target_id>` and `target_descriptor_sha256`.
@@ -93,8 +101,11 @@ The one-shot installer no longer uses the legacy k32 BROM path. It starts from
 stock fastboot and never erases `expdb`. On v2 Kaeru, expdb contains the
 LK-stage payload, which is the unlock proof, so it must stay intact.
 
-Each target has its own pinned community Amonet ZIP, recorded in
-`release/amonet-pins.json`. Biscuit accepts any LK build: its reviewed build
+Radar and Biscuit each have a pinned community Amonet ZIP, recorded in
+`release/amonet-pins.json`. Lidar has no entry and no ZIP: its Kaeru and
+Koboreru chain is built on the host from the unit's own partitions
+(`--build-lidar-chain`). Biscuit accepts any LK
+build: its reviewed build
 `63cb91b-20221007_072309` uses its own payload, and any other build uses the archive's
 default `fastbrick.img`, as upstream `fastbrick.sh` does. Radar accepts its three
 reviewed builds (`59779ca-20220524_183401`, `63cb91b-20221007_072309`,

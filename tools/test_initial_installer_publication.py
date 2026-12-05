@@ -510,6 +510,100 @@ class InstallerPublicationTests(unittest.TestCase):
             self.assertIn("saved immutable release tag", result.stderr)
             self.assertFalse(argv_log.exists())
 
+    def test_run_one_shot_resolves_lidar_tag_and_forwards_the_chain_build(self) -> None:
+        tag = "radar-puffin-v1.2.3"
+        prefix = "libreecho-lidar-v1.2.3"
+        installer = b"#!/usr/bin/env python3\n"
+        digest = hashlib.sha256(installer).hexdigest()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bindir, tmpdir = root / "bin", root / "tmp"
+            argv_log = root / "installer-argv"
+            bindir.mkdir()
+            tmpdir.mkdir()
+            (bindir / "curl").write_text(
+                "#!/bin/sh\nout=\nurl=\n"
+                "while [ \"$#\" -gt 0 ]; do\n"
+                "  if [ \"$1\" = -o ]; then out=$2; shift 2; continue; fi\n  url=$1; shift\ndone\n"
+                "case \"$url\" in\n"
+                f"  *SHA256SUMS) printf '%s  %s\\n' '{digest}' '{prefix}-installer.py' >\"$out\" ;;\n"
+                "  *-installer.py) printf '#!/usr/bin/env python3\\n' >\"$out\" ;;\n  *) exit 9 ;;\nesac\n",
+                encoding="utf-8",
+            )
+            (bindir / "python3").write_text(
+                "#!/bin/sh\n"
+                f"if [ \"${{1:-}}\" = -c ]; then exec {sys.executable} \"$@\"; fi\n"
+                f"printf '%s\\n' \"$@\" > {argv_log}\n"
+                "exit 23\n",
+                encoding="utf-8",
+            )
+            for tool in (bindir / "curl", bindir / "python3"):
+                tool.chmod(0o755)
+            chain_dir = root / "lidar-backup"
+            chain_dir.mkdir()
+            env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}",
+                       TMPDIR=str(tmpdir), LIBREECHO_TARGET="lidar")
+            result = subprocess.run(
+                ["bash", str(ROOT / "tools/run-one-shot.sh"), tag,
+                 "--build-lidar-chain", "--accept-unaccepted-target",
+                 "--lidar-backup-dir", str(chain_dir), "--fastboot-serial", "auto",
+                 "--slots", "both", "--execute-hardware"],
+                text=True, capture_output=True, env=env, timeout=30,
+            )
+            self.assertEqual(result.returncode, 23, result.stderr)
+            argv = argv_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(argv[1:4], ["one-shot", "--release-tag", tag])
+            self.assertEqual(argv[4:6], ["--target", "lidar"])
+            self.assertIn("--build-lidar-chain", argv)
+            self.assertIn("--accept-unaccepted-target", argv)
+            self.assertEqual(argv[argv.index("--lidar-backup-dir") + 1], str(chain_dir))
+
+    def test_run_one_shot_detects_lidar_from_the_fastboot_product(self) -> None:
+        tag = "radar-puffin-v1.2.3"
+        prefix = "libreecho-lidar-v1.2.3"
+        digest = hashlib.sha256(b"#!/usr/bin/env python3\n").hexdigest()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bindir, tmpdir = root / "bin", root / "tmp"
+            argv_log = root / "installer-argv"
+            bindir.mkdir()
+            tmpdir.mkdir()
+            (bindir / "fastboot").write_text(
+                "#!/bin/sh\n"
+                "if [ \"$1\" = devices ]; then printf 'FB123\\tfastboot\\n'; exit 0; fi\n"
+                "case \"$*\" in *'getvar product'*) printf 'product: LIDAR\\n'; exit 0;; esac\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            (bindir / "curl").write_text(
+                "#!/bin/sh\nout=\nurl=\n"
+                "while [ \"$#\" -gt 0 ]; do\n"
+                "  if [ \"$1\" = -o ]; then out=$2; shift 2; continue; fi\n  url=$1; shift\ndone\n"
+                "case \"$url\" in\n"
+                f"  *SHA256SUMS) printf '%s  %s\\n' '{digest}' '{prefix}-installer.py' >\"$out\" ;;\n"
+                "  *-installer.py) printf '#!/usr/bin/env python3\\n' >\"$out\" ;;\n  *) exit 9 ;;\nesac\n",
+                encoding="utf-8",
+            )
+            (bindir / "python3").write_text(
+                "#!/bin/sh\n"
+                f"if [ \"${{1:-}}\" = -c ]; then exec {sys.executable} \"$@\"; fi\n"
+                f"printf '%s\\n' \"$@\" > {argv_log}\n"
+                "exit 23\n",
+                encoding="utf-8",
+            )
+            for tool in (bindir / "fastboot", bindir / "curl", bindir / "python3"):
+                tool.chmod(0o755)
+            env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", TMPDIR=str(tmpdir))
+            env.pop("LIBREECHO_TARGET", None)
+            result = subprocess.run(
+                ["bash", str(ROOT / "tools/run-one-shot.sh"), tag,
+                 "--slots", "both", "--execute-hardware"],
+                text=True, capture_output=True, env=env, timeout=30,
+            )
+            self.assertEqual(result.returncode, 23, result.stderr)
+            argv = argv_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(argv[4:6], ["--target", "lidar"])
+
     def test_run_one_shot_names_unset_serial_variable(self) -> None:
         # LibreEcho #360: `--fastboot-serial "$SERIAL"` with SERIAL unset passed "".
         for options in (["--fastboot-serial", ""], ["--fastboot-serial", "--slots", "both"], ["--fastboot-serial"]):
@@ -1019,7 +1113,12 @@ class InstallerPublicationTests(unittest.TestCase):
         self.assertIn("## 3. Run the installer", guide)
         self.assertLess(guide.index("## 2. Connect the device"), guide.index("## 3. Run the installer"))
         self.assertIn("fastboot flash brick", guide)
-        self.assertNotIn("BROM", guide)
+        # BROM is documented only for the stock Lidar path; Radar and Biscuit
+        # still enter fastboot directly on the stock bootloader.
+        for heading in ("### Echo 2nd Gen (`radar_puffin`)",
+                        "### Echo Dot 2nd Gen (`biscuit`, experimental)"):
+            section = guide.split(heading, 1)[1].split("\n### ", 1)[0]
+            self.assertNotIn("BROM", section)
         self.assertIsNone(re.search(r"\bshort(ing)? the\b|CLK-to-GND|BROM short", guide, re.I))
 
     def test_install_docs_use_bottom_usb_pins_and_fastboot_without_shorting(self) -> None:

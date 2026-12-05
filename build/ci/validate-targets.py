@@ -33,6 +33,8 @@ try:
             print('TOOLS_PROFILE=' + d['platform']['tools_profile'])
             print('KERNEL_REQUIRED_CONFIG=(' +
                   ' '.join(d['kernel'].get('required_config', [])) + ')')
+            print('USERSPACE_TOOLS_PROFILE=' + d['platform'].get(
+                'userspace_tools_profile', d['platform']['tools_profile']))
         else:
             print(json.dumps({'board': target, 'target_descriptor_sha256': digest}, sort_keys=True))
 except ValueError as exc:

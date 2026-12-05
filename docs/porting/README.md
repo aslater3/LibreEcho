@@ -487,7 +487,10 @@ Then add the target to:
 | `release/build-families.json` | the target in its `targets` list of the family whose `soc` and `userspace_arch` match the descriptor (a target in no family or two families fails validation; descriptors carry no family field, so adding a family never changes another product's descriptor digest) |
 | `build/ci/target_registry.py` | `KNOWN_TARGETS` and the expected `(slug, products, hw_profile)` identity |
 | `build/ci/validate-targets.py`, `build/build.sh` | the default and usage target lists |
+| `build/ci/prepare-twrp-installs.py` | `TWRP_TARGETS`, only if the shared ARM32 recovery builder has the target |
+| `tools/lidar_release_rules.py` | the target's release rules module: donor manifest schema and boot-chain signatures, passed with `--target-rules` |
 | `.github/workflows/build-release.yml`, `.github/workflows/publish-release.yml` | the `targets` input description and the target choice list |
+| `.github/workflows/release-gate.yml` | the target list in the `target-contracts` job's descriptor loop |
 | `release/amonet-pins.json` | the model's community amonet archive: name, size, SHA-256 and each reviewed LK build's payload |
 | `tools/libreecho-install.py` | `AMONET_PINS` (kept equal to `amonet-pins.json` by tests), `USERDATA_TARGET_BYTES`, `ADB_DEVICE_PROP`, `TARGET_INDEX`; then regenerate `tools/libreecho-install.py.sha256` |
 | `tools/run-one-shot.sh` | the board, recovery and fastboot product matches, and the slug |

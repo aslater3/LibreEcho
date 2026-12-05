@@ -5,8 +5,10 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,7 +28,19 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def fixture(root: Path) -> tuple[Path, dict[str, str]]:
+def write_squashfs(path: Path, payload: bytes) -> None:
+    source = path.with_name(path.name + "-source")
+    source.mkdir()
+    (source / "payload").write_bytes(payload)
+    subprocess.run(
+        [shutil.which("mksquashfs"), str(source), str(path), "-noappend", "-all-root",
+         "-no-xattrs", "-mkfs-time", "0", "-all-time", "0", "-no-progress"],
+        check=True, capture_output=True,
+    )
+    shutil.rmtree(source)
+
+
+def fixture(root: Path, real_squashfs: bool = False) -> tuple[Path, dict[str, str]]:
     run = root / "run"
     features = run / "features"
     features.mkdir(parents=True)
@@ -62,7 +76,10 @@ def fixture(root: Path) -> tuple[Path, dict[str, str]]:
         key = "airplay" if feature == "airplay2" else feature
         payload = features / f"{feature}.squashfs"
         manifest = features / f"{feature}.manifest.json"
-        payload.write_bytes((feature + " payload").encode())
+        if real_squashfs:
+            write_squashfs(payload, (feature + " payload").encode())
+        else:
+            payload.write_bytes((feature + " payload").encode())
         manifest.write_text(json.dumps({"feature": feature}) + "\n")
         candidate[f"{key}_payload_sha256"] = digest(payload)
         candidate[f"{key}_payload_size"] = str(payload.stat().st_size)
@@ -477,6 +494,55 @@ class Tests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             prepared, _ = installer._prepare(output, root / 'cache', plan['release'])
             self.assertEqual(prepared['release'], plan['release'])
+
+
+    # The Lidar release gate opens every squashfs to scan for radio firmware.
+    @unittest.skipUnless(shutil.which("mksquashfs") and shutil.which("unsquashfs"),
+                         "mksquashfs and unsquashfs are required")
+    def test_lidar_signed_dev_and_nightly_manifests_have_empty_amonet(self):
+        from build.tests.target_release_fixture import add_target_contract
+        for release_kind in ("development", "nightly"):
+            with self.subTest(release_kind=release_kind), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                run, commits = fixture(root, real_squashfs=True)
+                add_target_contract(run, target="lidar")
+                from build.ci.target_registry import verification_contract
+                (run / "verify.log").write_text(
+                    f"{verification_contract('lidar')} status=PREPARED_NOT_FLASHED\n")
+                output = root / "release"
+                result = subprocess.run([
+                    sys.executable, str(SCRIPT),
+                    "--artifact-root", str(root),
+                    "--output-dir", str(output),
+                    "--product-commit", commits["product"],
+                    "--target", "lidar",
+                    "--release-kind", release_kind,
+                ], env={**os.environ, "LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256": digest(run / "ota-public-key.hex")},
+                    text=True, capture_output=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                bundle = next(output.glob("*-initial-install.tar"))
+                with tarfile.open(bundle) as archive:
+                    manifest = json.load(archive.extractfile("manifest.json"))
+                self.assertEqual(manifest["board"], "lidar")
+                self.assertEqual(manifest["amonet"], {})
+
+    def test_lidar_stable_initial_install_manifest_has_empty_amonet(self):
+        spec = importlib.util.spec_from_file_location("prepare_stable_release", ROOT / "build/ci/prepare-stable-release.py")
+        stable = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(stable)
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            boot = output / "boot.img"
+            boot.write_bytes(b"boot")
+            key = output / "ota-public-key.hex"
+            key.write_text("key\n")
+            prefix = "libreecho-lidar-v0.14.0"
+            for feature in FEATURES:
+                (output / f"{prefix}-{feature}.squashfs").write_bytes(b"payload")
+                (output / f"{prefix}-{feature}.manifest.json").write_text("{}\n")
+            manifest = stable.initial_install_manifest("radar-puffin-v0.14.0", boot, key, output, "lidar")
+        self.assertEqual(manifest["board"], "lidar")
+        self.assertEqual(manifest["amonet"], {})
 
 
 if __name__ == "__main__":

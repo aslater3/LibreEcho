@@ -60,6 +60,19 @@ class ReleaseRouteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 route(request, branch, event)
 
+    def test_unaccepted_target_never_publishes_dev_or_prd(self):
+        dev = self.request() | {'targets': ['lidar']}
+        with self.assertRaises(ValueError):
+            route(dev, 'main', 'workflow_dispatch')
+        with self.assertRaises(ValueError):
+            route(dev, 'release/0.15.0', 'workflow_dispatch')
+        stable = self.request('stable') | {'targets': ['lidar'], 'version': '0.15.0',
+                                           'release_tag': 'libreecho-v0.15.0',
+                                           'release_notes': 'release/notes.md', 'ssh_enabled': '0'}
+        with self.assertRaises(ValueError):
+            route(stable, 'release/0.15.0', 'workflow_dispatch')
+        self.assertEqual(route(self.request() | {'targets': ['radar_puffin']}, 'main', 'workflow_dispatch'), 'dev')
+
     def test_invalid_request_rejected(self):
         for request in (None, {}, self.request('unknown'), self.request() | {'version': '0.14.0'},
                         self.request(purpose='unknown')):

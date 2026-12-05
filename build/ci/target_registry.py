@@ -10,13 +10,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT = "radar_puffin"
-KNOWN_TARGETS = (DEFAULT, "biscuit")
+KNOWN_TARGETS = (DEFAULT, "biscuit", "lidar")
 # Canonical per-target identity the schema allOf blocks pin: release slug,
 # boot-chain products, hardware profile. Kept next to the registry because the
 # descriptor loader validates itself and cannot read the schema twice.
 IDENTITY = {
     "radar_puffin": ("radar-puffin", ["RADAR"], "radar_puffin@1"),
     "biscuit": ("biscuit", ["BISCUIT"], "biscuit@0"),
+    "lidar": ("lidar", ["LIDAR"], "lidar@1"),
 }
 
 
@@ -82,6 +83,17 @@ def load_target(target=DEFAULT):
     if path.is_symlink() or not path.is_file():
         raise ValueError("target descriptor is unavailable or unsafe")
     return validate_descriptor(json.loads(path.read_text()), target)
+
+
+def userspace_tools_profile(target=DEFAULT):
+    """The tools tree that builds this target's ARM32 userspace components.
+
+    Image tools live under ``tools_profile``; a target whose userspace still
+    runs the shared ARM32 stack names that tree separately, because its image
+    tools cannot build those components.
+    """
+    platform = load_target(target)["platform"]
+    return platform.get("userspace_tools_profile", platform["tools_profile"])
 
 
 def hardware_accepted(target=DEFAULT):
@@ -218,6 +230,7 @@ def platform_target_args(tool, target, descriptor=None):
 FAMILIES_PATH = ROOT / "release/build-families.json"
 FAMILIES_SCHEMA = "libreecho-build-families-v1"
 FAMILY_FIELDS = {"soc", "kernel_arch", "userspace_arch", "targets", "enabled"}
+KERNEL_ARCH_NAMES = {"arm": "arm32", "arm64": "arm64"}
 
 
 def check_families(families, descriptors):
@@ -245,7 +258,9 @@ def check_descriptor_family(value, families, target):
         raise ValueError(f"{target}: must be listed by exactly one build family")
     family = owners[0]
     spec = families[family]
-    if value.get("soc") != spec["soc"] or value.get("arch") != spec["userspace_arch"]:
+    # The descriptor's arch is its kernel architecture (arm32 or arm64); the
+    # family's kernel_arch uses the build-system name (arm or arm64).
+    if value.get("soc") != spec["soc"] or value.get("arch") != KERNEL_ARCH_NAMES.get(spec["kernel_arch"]):
         raise ValueError(f"{target}: soc or arch does not match build family {family}")
 
 

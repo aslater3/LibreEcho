@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,6 +44,9 @@ def write_test_provenance(path: Path, release_scope: str) -> None:
 
 
 PREPARE_RELEASE = load_module("prepare_release", ROOT / "tools/prepare-release.py")
+LIDAR_RULES = load_module(
+    "lidar_release_rules", ROOT / "tools/lidar_release_rules.py"
+)
 PUBLIC_METADATA = load_module(
     "check_public_metadata", ROOT / "tools/check-public-metadata.py"
 )
@@ -592,6 +596,1151 @@ FAKE_DEVBIN = {
     "strings": "#!/bin/sh\ngrep -a -o '[[:print:]]\\{4,\\}' \"$1\"\n",
 }
 MISC_BCB = b"\x00ABB\x01\x7f\x7e"
+
+
+class LidarInstallerGateTests(unittest.TestCase):
+    """Lidar through the existing identity, pin, geometry, state and readback gates."""
+
+    def _fastboot(self, product="LIDAR", kaeru=None, unlock="true", sizes=None, calls=None):
+        sizes = sizes or {}
+
+        def run(argv, timeout, *, check=True):
+            if calls is not None:
+                calls.append(list(argv))
+            if argv[-2:] == ["oem", "kaeru-version"]:
+                if kaeru == "kaeru":
+                    return subprocess.CompletedProcess(argv, 0, "", "(bootloader) kaeru-v2\nOKAY\n")
+                if kaeru == "silent":
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                return subprocess.CompletedProcess(argv, 1, "", "FAILED (remote: 'unknown command')\n")
+            if argv[-1] == "product":
+                return subprocess.CompletedProcess(argv, 0, "", f"product: {product}\n")
+            if argv[-1] == "unlock_status":
+                return subprocess.CompletedProcess(argv, 0, "", f"unlock_status: {unlock}\n")
+            name = argv[-1].split(":", 1)[1]
+            value = sizes.get(name, "")
+            return subprocess.CompletedProcess(argv, 0, "", f"partition-size:{name}: {value}\nFinished. Total time: 0.001s\n")
+
+        return run
+
+    def test_lidar_identity_is_lidar_only_from_the_descriptor(self):
+        self.assertEqual(INSTALLER.TARGET_INDEX["lidar"], {
+            "release_slug": "lidar", "fastboot_products": ["LIDAR"],
+            "soc": "mt8167", "arch": "arm64", "hw_profile": "lidar@1",
+            "boot_slots": ["boot_a", "boot_b"],
+        })
+        with mock.patch.object(INSTALLER, "_run_command", side_effect=self._fastboot()):
+            self.assertEqual(INSTALLER.verify_fastboot_product("fastboot", "SERIAL"), "lidar")
+            self.assertEqual(INSTALLER.verify_fastboot_product("fastboot", "SERIAL", "lidar"), "lidar")
+            with self.assertRaises(INSTALLER.InstallerError):
+                INSTALLER.verify_fastboot_product("fastboot", "SERIAL", "radar_puffin")
+        with mock.patch.object(INSTALLER, "_run_command", side_effect=self._fastboot(product="RADAR")):
+            with self.assertRaises(INSTALLER.InstallerError):
+                INSTALLER.verify_fastboot_product("fastboot", "SERIAL", "lidar")
+
+    def test_lidar_pin_accepts_only_an_already_converted_kaeru_unit(self):
+        calls: list = []
+        with mock.patch.object(INSTALLER, "_run_command", side_effect=self._fastboot(kaeru="kaeru", unlock="false", calls=calls)):
+            self.assertIsNone(INSTALLER.plan_fastbrick("fastboot", "SERIAL", "lidar", None, ROOT))
+        self.assertFalse(any("flash" in call for call in calls), calls)
+        with mock.patch.object(INSTALLER, "_run_command", side_effect=self._fastboot(kaeru=None, calls=calls)):
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "already run Kaeru"):
+                INSTALLER.plan_fastbrick("fastboot", "SERIAL", "lidar", None, ROOT)
+        with mock.patch.object(INSTALLER, "_run_command", side_effect=self._fastboot(kaeru="silent", calls=calls)):
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "could not be determined"):
+                INSTALLER.plan_fastbrick("fastboot", "SERIAL", "lidar", None, ROOT)
+        self.assertFalse(any("flash" in call for call in calls), calls)
+        # Lidar has no Amonet ZIP pin at all; its chain is owner-built.
+        self.assertNotIn("lidar", INSTALLER.AMONET_PINS)
+
+    def test_lidar_userdata_accepts_each_units_stock_geometry(self):
+        self.assertEqual(INSTALLER.USERDATA_LIDAR_STOCK_BYTES, 9647071 * 512)
+        # The reviewed unit and the unit in #10 (9974751 sectors, 4 MiB boot areas).
+        for sectors in (9647071, 9974751):
+            with self.subTest(sectors=sectors):
+                size = sectors * 512
+                self.assertEqual(INSTALLER._validate_userdata_partition_size(size, "lidar"), size - size % 4096)
+        # Any live GPT size inside the shared bounds is accepted, rounded down to
+        # the 4 KiB ext4 size, as Radar and Biscuit already do.
+        odd = 4939300352 + 512
+        self.assertEqual(INSTALLER._validate_userdata_partition_size(odd, "lidar"), odd - odd % 4096)
+        for wrong in (INSTALLER.USERDATA_MIN_BYTES - 512, INSTALLER.USERDATA_MAX_BYTES + 4096):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(INSTALLER.InstallerError, "userdata partition size unsupported"):
+                INSTALLER._validate_userdata_partition_size(wrong, "lidar")
+        # Radar and Biscuit keep their floor-plus-cap contract and legacy variants.
+        self.assertEqual(INSTALLER._validate_userdata_partition_size(INSTALLER.USERDATA_RADAR_STOCK_BYTES + 4096, "radar_puffin"),
+                         0x4EFFC000)
+        for legacy in INSTALLER.USERDATA_SUPPORTED_BYTES:
+            self.assertEqual(INSTALLER._validate_userdata_partition_size(legacy, "biscuit"), legacy)
+
+    def test_boot_contract_is_selected_per_target(self):
+        def image(bootopt):
+            data = bytearray(INSTALLER.BOOT_BYTES)
+            data[:8] = b"ANDROID!"
+            struct.pack_into("<I", data, 8, 1)
+            data[64:64 + len(bootopt)] = bootopt
+            return bytes(data)
+
+        cases = (
+            ("lidar-arm64", INSTALLER.BOOTOPT_LIDAR, "lidar", True),
+            ("lidar-armv7", INSTALLER.BOOTOPT, "lidar", False),
+            ("radar-armv7", INSTALLER.BOOTOPT, "radar_puffin", True),
+            ("biscuit-arm64", INSTALLER.BOOTOPT_LIDAR, "biscuit", False),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "boot.img"
+            for name, bootopt, target, accepted in cases:
+                with self.subTest(name=name):
+                    data = image(bootopt)
+                    path.write_bytes(data)
+                    digest = hashlib.sha256(data).hexdigest()
+                    if accepted:
+                        INSTALLER.validate_public_boot_image(path, digest, target)
+                    else:
+                        with self.assertRaisesRegex(INSTALLER.InstallerError, "boot contract"):
+                            INSTALLER.validate_public_boot_image(path, digest, target)
+
+    def test_lidar_payload_geometry_is_the_pinned_slot_layout(self):
+        pinned = {"boot_a": "1000000", "boot_b": "1000000"}
+        with mock.patch.object(INSTALLER, "_run_command", side_effect=self._fastboot(sizes=pinned)):
+            self.assertEqual(INSTALLER._verify_fastboot_payload_geometry("fastboot", "SERIAL", "lidar"), "pinned")
+        legacy = {"boot_a_x": "1000000", "boot_b_x": "1000000", "boot_a": "6e00000", "boot_b": "6e00000"}
+        with mock.patch.object(INSTALLER, "_run_command", side_effect=self._fastboot(sizes=legacy)):
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "lidar"):
+                INSTALLER._verify_fastboot_payload_geometry("fastboot", "SERIAL", "lidar")
+        with mock.patch.object(INSTALLER, "_run_command", side_effect=self._fastboot(sizes={"boot_a": "1000000", "boot_b": "6e00000"})):
+            with self.assertRaises(INSTALLER.InstallerError):
+                INSTALLER._verify_fastboot_payload_geometry("fastboot", "SERIAL", "lidar")
+
+    def test_lidar_readback_uses_boot_a_and_boot_b_names(self):
+        digest = "ab" * 32
+
+        def run_for(partname):
+            def run(argv, timeout, *, check=True):
+                if argv[-1].endswith("/uevent"):
+                    return subprocess.CompletedProcess(argv, 0, f"PARTN=10\nPARTNAME={partname}\n", "")
+                return subprocess.CompletedProcess(argv, 0, f"{digest}  /dev/mmcblk0p10\n", "")
+            return run
+
+        with mock.patch.object(INSTALLER, "_run_command", side_effect=run_for("boot_a")):
+            INSTALLER.verify_adb_payload_readback("adb", "SERIAL", "a", digest, 60, "lidar")
+        for name in ("boot_a_x", "boot_b", "expdb"):
+            with self.subTest(name=name), mock.patch.object(INSTALLER, "_run_command", side_effect=run_for(name)):
+                with self.assertRaisesRegex(INSTALLER.InstallerError, "identity mismatch"):
+                    INSTALLER.verify_adb_payload_readback("adb", "SERIAL", "a", digest, 60, "lidar")
+        # Radar keeps accepting either store name.
+        with mock.patch.object(INSTALLER, "_run_command", side_effect=run_for("boot_a_x")):
+            INSTALLER.verify_adb_payload_readback("adb", "SERIAL", "a", digest, 60, "radar_puffin")
+
+    def test_lidar_expdb_generation_gate(self):
+        v2 = b"\x88\x16\x88\x58\xd0\x40\x03\x00LK\x00\x00\x00\x00\x00\x00"
+        self.assertEqual(INSTALLER.check_expdb_chain_generation(v2), "kaeru-v2")
+        for prefix in (b"FASTBOOT_PLEASE\0", b"\0" * 16, None, v2[:8]):
+            with self.subTest(prefix=prefix), \
+                    self.assertRaises(INSTALLER.InstallerError):
+                INSTALLER.check_expdb_chain_generation(prefix)
+        ok = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(INSTALLER, "_run_command", return_value=ok) as run, \
+             mock.patch.object(INSTALLER, "_read_lidar_fastboot_range", return_value=v2) as read:
+            self.assertEqual(INSTALLER.require_lidar_expdb_generation("fastboot", "SERIAL"), "kaeru-v2")
+        read.assert_called_once_with("expdb", 0, 16, "SERIAL")
+        self.assertEqual(run.call_args[0][0][-2:], ["oem", "fetch-enable"])
+        with mock.patch.object(INSTALLER, "_run_command",
+                               return_value=subprocess.CompletedProcess([], 0, "", "")), \
+             mock.patch.object(INSTALLER, "_read_lidar_fastboot_range",
+                               return_value=b"FASTBOOT_PLEASE\0"):
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "already broken"):
+                INSTALLER.require_lidar_expdb_generation("fastboot", "SERIAL")
+
+    def test_lidar_expdb_read_is_bound_to_the_selected_fastboot_serial(self):
+        class Device:
+            def __init__(self, serial):
+                self.serial_number = serial
+
+        first, second = Device("SER-A"), Device("SER-B")
+        self.assertIs(INSTALLER._select_lidar_fastboot_device([first], "SER-A"), first)
+        self.assertIs(INSTALLER._select_lidar_fastboot_device([first, second], "SER-B"), second)
+        with self.assertRaisesRegex(INSTALLER.InstallerError, "pass --fastboot-serial"):
+            INSTALLER._select_lidar_fastboot_device([first, second], "auto")
+        with self.assertRaisesRegex(INSTALLER.InstallerError, "no single"):
+            INSTALLER._select_lidar_fastboot_device([first, second], "SER-C")
+        with self.assertRaisesRegex(INSTALLER.InstallerError, "no single"):
+            INSTALLER._select_lidar_fastboot_device([first, Device("SER-A")], "SER-A")
+
+    def test_every_lidar_flash_runs_the_chain_gate_first(self):
+        boot = ROOT / "boot.img"
+        with mock.patch.object(INSTALLER, "require_lidar_expdb_generation") as gate, \
+             mock.patch.object(INSTALLER, "_run_command") as run:
+            INSTALLER._flash_fastboot_partition("fastboot", "SERIAL", "boot_a", boot, 30, "lidar")
+        gate.assert_called_once_with("fastboot", "SERIAL")
+        self.assertIn("flash", run.call_args[0][0])
+        with mock.patch.object(INSTALLER, "require_lidar_expdb_generation",
+                               side_effect=INSTALLER.InstallerError("expdb mismatch")), \
+             mock.patch.object(INSTALLER, "_run_command") as run:
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "expdb mismatch"):
+                INSTALLER._flash_fastboot_partition("fastboot", "SERIAL", "boot_a", boot, 30, "lidar")
+        run.assert_not_called()
+        # Radar keeps its existing write path: no expdb read and the same command.
+        with mock.patch.object(INSTALLER, "require_lidar_expdb_generation") as gate, \
+             mock.patch.object(INSTALLER, "_run_command") as run:
+            INSTALLER._flash_fastboot_partition("fastboot", "SERIAL", "boot_a", boot, 30, "radar_puffin")
+        gate.assert_not_called()
+        run.assert_called_once()
+
+    def test_lidar_userdata_format_is_gated_before_device_commands(self):
+        with mock.patch.object(INSTALLER, "require_lidar_expdb_generation",
+                               side_effect=INSTALLER.InstallerError("expdb unreadable")), \
+             mock.patch.object(INSTALLER, "_run_command") as run, \
+             mock.patch.object(INSTALLER, "_run_command_with_heartbeat") as heartbeat:
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "expdb unreadable"):
+                INSTALLER.format_userdata_in_fastboot("fastboot", "SERIAL", 30, "lidar")
+        run.assert_not_called()
+        heartbeat.assert_not_called()
+
+    def test_lidar_ota_plan_uses_the_descriptor_identity(self):
+        plan = INSTALLER._target_ota_plan("lidar", "libreecho-v0.1.0")
+        self.assertEqual(plan["board"], "lidar")
+        self.assertEqual(plan["soc"], "mt8167")
+        self.assertEqual(plan["architecture"], "armv7")
+        self.assertEqual(plan["format"], "libreecho-ota-v3")
+        self.assertEqual(plan["release"], "libreecho-v0.1.0")
+        self.assertEqual((plan["manifest_version"], plan["minimum_updater_schema"]), (1, 3))
+        self.assertEqual(INSTALLER.TARGET_INDEX["lidar"]["arch"], "arm64")
+        # Radar and Biscuit plans are unchanged.
+        self.assertEqual(INSTALLER._target_ota_plan("radar_puffin", "radar-puffin-v0.14.0")["soc"], "mt8163")
+
+    def test_lidar_state_board_is_accepted_and_unknown_targets_are_not(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "state.json"
+            value = {"phase": "RELEASE_READY", "release": "radar-puffin-v0.1.0", "bundle_sha256": "a" * 64, "board": "lidar"}
+            path.write_text(json.dumps(value))
+            self.assertEqual(INSTALLER._read_state(path)["board"], "lidar")
+            path.write_text(json.dumps({**value, "board": "kaeru"}))
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "target"):
+                INSTALLER._read_state(path)
+
+
+class LidarChainInstallerTests(unittest.TestCase):
+    """Native Lidar tags, the owner-built chain directory, and the BROM stage."""
+
+    PRELOADER = b"P" * 64
+
+    def _chain(self, root, *, omit=None, empty=None):
+        chain = root / "chain"
+        (chain / "modules").mkdir(parents=True)
+        (chain / "brom-payload" / "build" / "mt8167").mkdir(parents=True)
+        files = {
+            "preloader.img": self.PRELOADER,
+            "lidar-kaeru.bin": b"K" * 32,
+            "tee-payload.bin": b"T" * 48,
+            "modules/lidar_chain.py": b"#!/usr/bin/env python3\n",
+            "modules/lidar_brom.py": b"#!/usr/bin/env python3\n",
+            "brom-payload/build/mt8167/payload.bin": b"B" * 16,
+        }
+        for name, data in files.items():
+            if name == omit:
+                continue
+            (chain / name).write_bytes(b"" if name == empty else data)
+        return chain
+
+    def _validate(self, chain):
+        with mock.patch.object(INSTALLER, "LIDAR_PRELOADER_SHA256",
+                               hashlib.sha256(self.PRELOADER).hexdigest()):
+            return INSTALLER.validate_lidar_chain(chain)
+
+    def test_native_lidar_tag_keeps_its_prefix(self):
+        self.assertEqual(INSTALLER.target_asset_prefix("libreecho-v1.2.3", "lidar"),
+                         "libreecho-lidar-v1.2.3")
+        self.assertEqual(INSTALLER.target_asset_prefix("libreecho-nightly-abc123", "lidar"),
+                         "libreecho-lidar-nightly-abc123")
+        self.assertEqual(INSTALLER.target_asset_prefix("libreecho-build-abc123", "lidar"),
+                         "libreecho-lidar-build-abc123")
+        self.assertEqual(INSTALLER.target_asset_prefix("radar-puffin-v1.2.3"),
+                         "libreecho-radar-puffin-v1.2.3")
+        self.assertEqual(INSTALLER.target_asset_prefix("radar-puffin-v1.2.3", "biscuit"),
+                         "libreecho-biscuit-v1.2.3")
+        self.assertNotIn("lidar", INSTALLER.AMONET_PINS)
+
+    def test_complete_chain_directory_is_accepted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            chain = self._chain(Path(temporary))
+            self.assertEqual(self._validate(chain), chain)
+
+    def test_missing_empty_or_foreign_preloader_is_refused(self):
+        cases = {
+            "missing": ({"omit": "lidar-kaeru.bin"}, "unsafe or missing regular file"),
+            "empty": ({"empty": "tee-payload.bin"}, "is empty"),
+            "no-writer": ({"omit": "modules/lidar_chain.py"}, "unsafe or missing regular file"),
+        }
+        for label, (kwargs, expected) in cases.items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as temporary:
+                chain = self._chain(Path(temporary), **kwargs)
+                with mock.patch.object(INSTALLER, "LIDAR_PRELOADER_SHA256",
+                                       hashlib.sha256(self.PRELOADER).hexdigest()):
+                    with self.assertRaisesRegex(INSTALLER.InstallerError, expected):
+                        INSTALLER.validate_lidar_chain(chain)
+        with tempfile.TemporaryDirectory() as temporary:
+            chain = self._chain(Path(temporary))
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "is not the pinned 2019 build"):
+                INSTALLER.validate_lidar_chain(chain)
+
+    def test_bootrom_step_runs_the_writer_with_explicit_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            chain = self._chain(Path(temporary))
+            backup = chain / "backup"
+            done = subprocess.CompletedProcess(
+                ["python3"], 0, "writing expdb, tee1, BOOT0\nAMONET LIDAR CHAIN WRITTEN\n", "")
+            with mock.patch.object(INSTALLER, "require_host_commands"), \
+                 mock.patch.object(INSTALLER, "sys") as fake_sys, \
+                 mock.patch.object(INSTALLER, "_run_command", return_value=done) as run:
+                fake_sys.stdin.isatty.return_value = False
+                INSTALLER.run_lidar_bootrom_step(chain, backup_dir=backup)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0], [
+                "python3", str(chain / "modules" / "lidar_chain.py"),
+                "--preloader", str(chain / "preloader.img"),
+                "--kaeru", str(chain / "lidar-kaeru.bin"),
+                "--tee", str(chain / "tee-payload.bin"),
+                "--backup", str(backup),
+                "--drill-report", str(backup / INSTALLER.LIDAR_DRILL_REPORT),
+                "--yes",
+            ])
+            self.assertEqual(run.call_args.kwargs["cwd"], chain)
+            self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+
+    def test_bootrom_step_without_the_final_marker_is_refused(self):
+        for stdout in ("writing expdb, tee1, BOOT0\n",
+                       "AMONET LIDAR CHAIN WRITTEN\nverify failed\n"):
+            with self.subTest(stdout=stdout), tempfile.TemporaryDirectory() as temporary:
+                chain = self._chain(Path(temporary))
+                done = subprocess.CompletedProcess(["python3"], 0, stdout, "")
+                with mock.patch.object(INSTALLER, "require_host_commands"), \
+                     mock.patch.object(INSTALLER, "sys") as fake_sys, \
+                     mock.patch.object(INSTALLER, "_run_command", return_value=done):
+                    fake_sys.stdin.isatty.return_value = False
+                    with self.assertRaisesRegex(INSTALLER.InstallerError, "did not finish with"):
+                        INSTALLER.run_lidar_bootrom_step(
+                            chain, backup_dir=chain / "backup")
+
+    def test_install_lidar_chain_validates_then_runs_and_requires_kaeru_lidar(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            chain = root / "chain"
+            backup = root / "backup"
+            with mock.patch.object(INSTALLER, "validate_lidar_chain", return_value=chain) as validate, \
+                 mock.patch.object(INSTALLER, "run_lidar_bootrom_step") as bootrom, \
+                 mock.patch.object(INSTALLER, "wait_for_fastboot_serial",
+                                   return_value="SERIAL") as wait, \
+                 mock.patch.object(INSTALLER, "verify_fastboot_product") as product:
+                self.assertEqual(
+                    INSTALLER.install_lidar_chain(
+                        chain, backup_dir=backup, fastboot_bin="fastboot",
+                        fastboot_serial="auto", fastboot_timeout=5),
+                    "SERIAL",
+                )
+            validate.assert_called_once_with(chain)
+            bootrom.assert_called_once_with(chain, backup_dir=backup, timeout=1200)
+            self.assertEqual(wait.call_args.args[:3], ("fastboot", "auto", 5))
+            product.assert_called_once_with("fastboot", "SERIAL", "lidar")
+
+    def test_stock_lidar_refuses_without_the_chain_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            release = root / "release"
+            release.mkdir()
+            manifest = {"boot": {"name": "boot.img", "sha256": "a" * 64}}
+            bundle = release / "bundle.tar"
+            bundle.write_bytes(b"bundle")
+            with mock.patch.object(INSTALLER, "adb_forward_command"), \
+                 mock.patch.object(INSTALLER, "require_host_commands"), \
+                 mock.patch.object(INSTALLER, "prepare_fastboot_tools", return_value="fastboot"), \
+                 mock.patch.object(INSTALLER, "_require_lidar_pyusb"), \
+                 mock.patch.object(INSTALLER, "lidar_bootchain_required", return_value=True), \
+                 mock.patch.object(INSTALLER, "_prepare", return_value=(manifest, bundle)), \
+                 mock.patch.object(INSTALLER, "validate_public_boot_image"):
+                with self.assertRaisesRegex(INSTALLER.InstallerError,
+                                            "--build-lidar-chain"):
+                    INSTALLER.one_shot(
+                        release, None, cache_root=root / "cache", state_root=root / "state",
+                        install_id="test", release_tag="libreecho-v0.1.0", fastboot_bin="fastboot",
+                        adb_bin="adb", fastboot_serial="auto", execute_hardware=True,
+                        open_browser=False, target="lidar",
+                        allow_unaccepted_target=True,
+                    )
+
+    def test_kaeru_lidar_skips_the_boot_chain_steps(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            release = root / "release"
+            release.mkdir()
+            manifest = {"boot": {"name": "boot.img", "sha256": "a" * 64}}
+            bundle = release / "bundle.tar"
+            bundle.write_bytes(b"bundle")
+            with mock.patch.object(INSTALLER, "adb_forward_command"), \
+                 mock.patch.object(INSTALLER, "require_host_commands"), \
+                 mock.patch.object(INSTALLER, "prepare_fastboot_tools", return_value="fastboot"), \
+                 mock.patch.object(INSTALLER, "_require_lidar_pyusb"), \
+                 mock.patch.object(INSTALLER, "lidar_bootchain_required", return_value=False), \
+                 mock.patch.object(INSTALLER, "install_lidar_chain") as chain, \
+                 mock.patch.object(INSTALLER, "_prepare", return_value=(manifest, bundle)), \
+                 mock.patch.object(INSTALLER, "validate_public_boot_image"), \
+                 mock.patch.object(INSTALLER, "select_fastboot_serial", return_value="SERIAL"), \
+                 mock.patch.object(INSTALLER, "verify_fastboot_product"), \
+                 mock.patch.object(INSTALLER, "plan_fastbrick", return_value=None), \
+                 mock.patch.object(INSTALLER, "wait_for_fastboot_serial", return_value="SERIAL"), \
+                 mock.patch.object(INSTALLER, "_verify_fastboot_payload_geometry",
+                                   side_effect=INSTALLER.InstallerError("stop after the chain decision")):
+                with self.assertRaisesRegex(INSTALLER.InstallerError, "stop after the chain decision"):
+                    INSTALLER.one_shot(
+                        release, None, cache_root=root / "cache", state_root=root / "state",
+                        install_id="test", release_tag="libreecho-v0.1.0", fastboot_bin="fastboot",
+                        adb_bin="adb", fastboot_serial="auto", execute_hardware=True,
+                        open_browser=False, target="lidar",
+                        allow_unaccepted_target=True,
+                    )
+            chain.assert_not_called()
+
+    def test_stock_lidar_is_detected_from_brom_or_a_refused_kaeru_probe(self):
+        with mock.patch.object(INSTALLER, "fastboot_devices", return_value=[]), \
+             mock.patch.object(INSTALLER, "lidar_brom_present", return_value=True):
+            self.assertTrue(INSTALLER.lidar_bootchain_required("fastboot", "auto"))
+        with mock.patch.object(INSTALLER, "fastboot_devices", return_value=[]), \
+             mock.patch.object(INSTALLER, "lidar_brom_present", return_value=False):
+            self.assertFalse(INSTALLER.lidar_bootchain_required("fastboot", "auto"))
+        with mock.patch.object(INSTALLER, "fastboot_devices", return_value=["SERIAL"]), \
+             mock.patch.object(INSTALLER, "select_fastboot_serial", return_value="SERIAL"), \
+             mock.patch.object(INSTALLER, "identify_kaeru", return_value=None):
+            self.assertTrue(INSTALLER.lidar_bootchain_required("fastboot", "auto"))
+        with mock.patch.object(INSTALLER, "fastboot_devices", return_value=["SERIAL"]), \
+             mock.patch.object(INSTALLER, "select_fastboot_serial", return_value="SERIAL"), \
+             mock.patch.object(INSTALLER, "identify_kaeru", return_value="kaeru-v2"):
+            self.assertFalse(INSTALLER.lidar_bootchain_required("fastboot", "auto"))
+
+
+class LidarChainBuildTests(unittest.TestCase):
+    """Building Kaeru and Koboreru here from the unit's own donors."""
+
+    def test_toolchain_gate_names_the_pinned_arm_gnu_programs(self):
+        with mock.patch.object(INSTALLER.shutil, "which", return_value="/usr/bin/tool"):
+            INSTALLER.require_lidar_chain_toolchain()
+        with mock.patch.object(INSTALLER.shutil, "which",
+                               side_effect=lambda name: None if name == "arm-none-eabi-gcc" else "/usr/bin/tool"):
+            with self.assertRaisesRegex(INSTALLER.InstallerError,
+                                        "Arm GNU Toolchain 15.2.Rel1.*arm-none-eabi-gcc"):
+                INSTALLER.require_lidar_chain_toolchain()
+        with mock.patch.object(INSTALLER.shutil, "which",
+                               side_effect=lambda name: None if name == "git" else "/usr/bin/tool"):
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "Missing: git"):
+                INSTALLER.require_lidar_chain_toolchain()
+
+    def test_pinned_source_is_checked_out_at_the_pinned_commit(self):
+        commit = INSTALLER.LIDAR_CHAIN_SOURCES["kaeru"]["commit"]
+
+        def run(argv, timeout, *, check=True, cwd=None, stdin=None, env=None):
+            stdout = commit + "\n" if argv[-2:] == ["rev-parse", "HEAD"] else ""
+            return subprocess.CompletedProcess(argv, 0, stdout, "")
+
+        with tempfile.TemporaryDirectory() as temporary, \
+             mock.patch.object(INSTALLER, "_run_command", side_effect=run) as command:
+            destination = Path(temporary) / "kaeru"
+            self.assertEqual(INSTALLER._fetch_lidar_source("kaeru", destination), destination)
+            calls = [call.args[0] for call in command.call_args_list]
+        self.assertIn(["git", "-C", str(destination), "remote", "add", "origin",
+                       INSTALLER.LIDAR_CHAIN_SOURCES["kaeru"]["url"]], calls)
+        self.assertIn(["git", "-C", str(destination), "checkout", "--quiet",
+                       "--detach", commit], calls)
+
+        def wrong_head(argv, timeout, *, check=True, cwd=None, stdin=None, env=None):
+            return subprocess.CompletedProcess(argv, 0, "f" * 40 + "\n", "")
+
+        with tempfile.TemporaryDirectory() as temporary, \
+             mock.patch.object(INSTALLER, "_run_command", side_effect=wrong_head):
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "expected"):
+                INSTALLER._fetch_lidar_source("kaeru", Path(temporary) / "kaeru")
+
+    def _build(self, root, *, boot0):
+        chain = root / "chain"
+        (chain / "build").mkdir(parents=True)
+        backup = root / "backup"
+        backup.mkdir()
+        (backup / "backup-manifest.json").write_text("{}")
+        (backup / "lk_a.bin").write_bytes(b"LK")
+        (backup / "tee1.bin").write_bytes(b"TEE")
+        (backup / "boot0.bin").write_bytes(boot0)
+        (backup / "boot1.bin").write_bytes(b"BOOT1")
+        records = {
+            "lk_a": {"file": "lk_a.bin", "size": 2, "sha256": hashlib.sha256(b"LK").hexdigest()},
+            "tee1": {"file": "tee1.bin", "size": 3, "sha256": hashlib.sha256(b"TEE").hexdigest()},
+            "boot0": {"file": "boot0.bin", "size": len(boot0),
+                      "sha256": hashlib.sha256(boot0).hexdigest()},
+            "boot1": {"file": "boot1.bin", "size": 5,
+                      "sha256": hashlib.sha256(b"BOOT1").hexdigest()},
+        }
+
+        def source(name, destination, *, timeout=600):
+            destination.mkdir(parents=True)
+            return destination
+
+        def run(argv, timeout, *, check=True, cwd=None, stdin=None, env=None):
+            if argv[:2] == ["bash", "build.sh"]:
+                output = chain / "build" / "kaeru" / "lidar-kaeru.bin" \
+                    if Path(cwd).name == "kaeru" else \
+                    chain / "build" / "amonet-koboreru" / "tee-payload-lidar.img"
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_bytes(b"patched")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch.object(INSTALLER, "require_lidar_chain_toolchain"))
+        stack.enter_context(mock.patch.object(INSTALLER, "require_backup_outside_checkout",
+                                              side_effect=lambda path: Path(path)))
+        verify = stack.enter_context(mock.patch.object(
+            INSTALLER, "lidar_verify_backup", return_value=records))
+        stack.enter_context(mock.patch.object(INSTALLER, "lidar_chain_venv",
+                                              return_value=chain / "venv"))
+        stack.enter_context(mock.patch.object(INSTALLER, "_fetch_lidar_source",
+                                              side_effect=source))
+        stack.enter_context(mock.patch.object(INSTALLER, "_run_command", side_effect=run))
+        return chain, backup, verify, stack
+
+    def test_images_are_patched_from_the_units_own_donors(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            boot0 = b"PRELOADER"
+            chain, backup, verify, stack = self._build(root, boot0=boot0)
+            with stack, mock.patch.object(
+                    INSTALLER, "LIDAR_PRELOADER_SHA256",
+                    hashlib.sha256(boot0).hexdigest()):
+                self.assertEqual(INSTALLER.lidar_build_chain_images(chain, backup), chain)
+            verify.assert_called_once_with(backup, backup / "backup-manifest.json")
+            self.assertEqual((chain / "lidar-kaeru.bin").read_bytes(), b"patched")
+            self.assertEqual((chain / "tee-payload.bin").read_bytes(), b"patched")
+            self.assertEqual((chain / "preloader.img").read_bytes(), boot0)
+            self.assertEqual(
+                (chain / "build" / "amonet-koboreru" / "tees" / "tee_lidar.img").read_bytes(),
+                b"TEE")
+
+    def test_an_unknown_preloader_generation_is_refused_after_the_image_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            chain, backup, _verify, stack = self._build(root, boot0=b"2023")
+            with stack, mock.patch.object(INSTALLER, "LIDAR_PRELOADER_SHA256",
+                                          hashlib.sha256(b"2019").hexdigest()):
+                with self.assertRaisesRegex(INSTALLER.InstallerError,
+                                            "not the pinned 2019 build"):
+                    INSTALLER.lidar_build_chain_images(chain, backup)
+            self.assertFalse((chain / "preloader.img").exists())
+
+
+class LidarDonorTableTests(unittest.TestCase):
+    """release/lidar-donors.json is the reviewed donor allowlist, embedded in the installer."""
+
+    def test_table_matches_the_installer_and_names_each_firmware(self) -> None:
+        table = json.loads((ROOT / "release/lidar-donors.json").read_text(encoding="utf-8"))
+        self.assertEqual(table["schema"], "libreecho-lidar-donors-v1")
+        self.assertTrue(table["report"].startswith("https://"))
+        self.assertEqual(set(table["donors"]), set(INSTALLER.LIDAR_DONOR_AREAS))
+        embedded = {area: {entry["sha256"]: entry["firmware"] for entry in entries}
+                    for area, entries in table["donors"].items()}
+        self.assertEqual(embedded, INSTALLER.LIDAR_DONORS)
+        for area, entries in embedded.items():
+            self.assertTrue(entries, f"{area} has no reviewed donor")
+            for digest, firmware in entries.items():
+                self.assertRegex(digest, r"^[0-9a-f]{64}$")
+                self.assertTrue(firmware.strip(), f"{area} {digest} names no firmware")
+
+    def test_unknown_donor_refusal_names_the_report_path(self) -> None:
+        records = {area: {"sha256": "0" * 64} for area in INSTALLER.LIDAR_DONOR_AREAS}
+        with self.assertRaisesRegex(INSTALLER.InstallerError,
+                                    "not a reviewed build.*lh.*report|not a reviewed build"):
+            INSTALLER.lidar_require_reviewed_donors(records)
+        with self.assertRaises(INSTALLER.InstallerError) as caught:
+            INSTALLER.lidar_require_reviewed_donors(records)
+        self.assertIn(INSTALLER.LIDAR_DONOR_REPORT, str(caught.exception))
+
+
+class LidarBackupDrillTests(unittest.TestCase):
+    """The stock-unit gate: backup with a manifest, a restore drill, and the order.
+
+    The BROM tool is faked in memory: reads return the recorded area, writes
+    splice the bytes in, so a drill has to read back exactly what the backup
+    holds. boot1 must never be written.
+    """
+
+    IDENTITY = {"hwcode": 0x8167, "flash_bytes": INSTALLER.LIDAR_FLASH_BYTES,
+                "boot_area_bytes": INSTALLER.LIDAR_BOOT_AREA_BYTES,
+                "sector_bytes": 512}
+
+    class _Brom:
+        def __init__(self):
+            self.areas = {name: bytes([index + 1]) * size
+                          for index, (name, size) in enumerate(INSTALLER.LIDAR_BACKUP_SET)}
+            gpt = bytearray(self.areas["gpt"])
+            gpt[:8] = b"EFI PART"
+            struct.pack_into("<I", gpt, 12, 92)
+            gpt[56:72] = bytes(range(16))
+            self.areas["gpt"] = bytes(gpt)
+            self.writes: list[tuple[str, int, int]] = []
+            self.reads: list[str] = []
+            self.flaky: str | None = None
+            self.mismatch: str | None = None
+            self._served: dict[str, int] = {}
+
+        def read(self, chain_dir, name, size, *, timeout=0):
+            self.reads.append(name)
+            self._served[name] = self._served.get(name, 0) + 1
+            data = self.areas[name]
+            if self.flaky == name and self._served[name] == 2:
+                return bytes([data[0] ^ 0xFF]) + data[1:]
+            if self.mismatch == name and any(written == name for written, _, _ in self.writes):
+                return bytes([data[0] ^ 0xFF]) + data[1:]
+            return data[:size]
+
+        def write(self, chain_dir, name, offset, data, *, timeout=0, restore=False):
+            if name in INSTALLER.LIDAR_CONDITIONAL_WRITE and not restore:
+                raise AssertionError(f"{name} must not be written here")
+            area = bytearray(self.areas[name])
+            area[offset:offset + len(data)] = data
+            self.areas[name] = bytes(area)
+            self.writes.append((name, offset, len(data)))
+
+    def _patch(self, stack, brom):
+        stack.enter_context(mock.patch.object(INSTALLER, "require_host_commands"))
+        stack.enter_context(mock.patch.object(INSTALLER, "lidar_brom_identity",
+                                              return_value=dict(self.IDENTITY)))
+        stack.enter_context(mock.patch.object(INSTALLER, "lidar_brom_read", side_effect=brom.read))
+        stack.enter_context(mock.patch.object(INSTALLER, "lidar_brom_write", side_effect=brom.write))
+        # The synthetic areas are not real stock builds; allowlist their
+        # digests so these tests exercise the accepted path. The shipped table
+        # and the refusal are covered below.
+        stack.enter_context(mock.patch.object(
+            INSTALLER, "LIDAR_DONORS",
+            {area: {hashlib.sha256(brom.areas[area]).hexdigest(): "test firmware"}
+             for area in INSTALLER.LIDAR_DONOR_AREAS}))
+
+    def test_backup_writes_a_manifest_and_the_drill_restores_every_area(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                manifest = INSTALLER.lidar_backup(root / "chain", backup)
+                records = INSTALLER.lidar_verify_backup(backup, manifest)
+                report_path = INSTALLER.lidar_drill(
+                    root / "chain", backup, manifest, backup / "drill-report.json")
+            self.assertEqual(set(records), {name for name, _ in INSTALLER.LIDAR_BACKUP_SET})
+            manifest_json = json.loads(manifest.read_text())
+            self.assertEqual(manifest_json["schema"], "libreecho-lidar-lab-backup-v1")
+            self.assertEqual(manifest_json["device"], {
+                "hwcode": "0x8167", "flash_bytes": INSTALLER.LIDAR_FLASH_BYTES,
+                "boot_area_bytes": INSTALLER.LIDAR_BOOT_AREA_BYTES})
+            self.assertEqual(manifest_json["unit"],
+                             {"gpt_disk_guid": bytes(range(16)).hex()})
+            sizes = dict(INSTALLER.LIDAR_BACKUP_SET)
+            for name, record in records.items():
+                self.assertEqual(record["size"], sizes[name])
+                self.assertEqual(record["sha256"],
+                                 hashlib.sha256((backup / record["file"]).read_bytes()).hexdigest())
+            self.assertEqual(
+                [(name, offset) for name, offset, _ in brom.writes],
+                [("gpt", 0), ("gpt_backup", 0), ("expdb", 0), ("tee1", 0),
+                 ("boot0", INSTALLER.LIDAR_SECTOR_BYTES), ("boot0", 0)])
+            report = json.loads(report_path.read_text())
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["boot1"], "verified-unchanged")
+            self.assertNotIn("boot1", {name for name, _, _ in brom.writes})
+
+    def test_unreviewed_donor_is_refused_before_any_write(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                # Empty allowlist: either area's digest is enough to refuse.
+                stack.enter_context(mock.patch.object(
+                    INSTALLER, "LIDAR_DONORS",
+                    {area: {} for area in INSTALLER.LIDAR_DONOR_AREAS}))
+                with self.assertRaisesRegex(INSTALLER.InstallerError,
+                                            "not a reviewed build"):
+                    INSTALLER.lidar_backup(root / "chain", root / "backup")
+            self.assertEqual(brom.writes, [])
+            self.assertFalse((root / "backup" / "backup-manifest.json").exists())
+
+    def test_reused_backup_with_an_unreviewed_donor_is_refused(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                manifest = INSTALLER.lidar_backup(root / "chain", backup)
+            with mock.patch.object(INSTALLER, "LIDAR_DONORS",
+                                   {area: {} for area in INSTALLER.LIDAR_DONOR_AREAS}), \
+                 self.assertRaisesRegex(INSTALLER.InstallerError, "not a reviewed build"):
+                INSTALLER.lidar_verify_backup(backup, manifest)
+
+    def test_missing_or_mismatched_backup_is_refused(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                manifest = INSTALLER.lidar_backup(root / "chain", backup)
+            (backup / "tee1.bin").unlink()
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "not usable"):
+                INSTALLER.lidar_verify_backup(backup, manifest)
+            (backup / "tee1.bin").write_bytes(b"\0" * dict(INSTALLER.LIDAR_BACKUP_SET)["tee1"])
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "manifest pins"):
+                INSTALLER.lidar_verify_backup(backup, manifest)
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "not usable"):
+                INSTALLER.lidar_drill(root / "chain", backup, manifest,
+                                      backup / "drill-report.json")
+
+    def test_drill_refuses_a_readback_mismatch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                manifest = INSTALLER.lidar_backup(root / "chain", backup)
+                brom.mismatch = "tee1"
+                with self.assertRaisesRegex(INSTALLER.InstallerError,
+                                            "drill tee1: readback does not match"):
+                    INSTALLER.lidar_drill(root / "chain", backup, manifest,
+                                          backup / "drill-report.json")
+            self.assertFalse((backup / "drill-report.json").exists())
+
+    def test_backup_refuses_a_flaky_second_read_and_kaeru_expdb(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                brom.flaky = "lk_a"
+                with self.assertRaisesRegex(INSTALLER.InstallerError, "not trustworthy"):
+                    INSTALLER.lidar_backup(root / "chain", root / "backup")
+                brom.flaky = None
+                brom.areas["expdb"] = INSTALLER.LIDAR_KAERU_EXPDB_MAGIC + bytes(
+                    dict(INSTALLER.LIDAR_BACKUP_SET)["expdb"] - 4)
+                with self.assertRaisesRegex(INSTALLER.InstallerError, "already runs Kaeru"):
+                    INSTALLER.lidar_backup(root / "chain", root / "backup2")
+
+    def test_existing_manifest_is_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with contextlib.ExitStack() as stack:
+                brom = self._Brom()
+                self._patch(stack, brom)
+                manifest = INSTALLER.lidar_backup(root / "chain", root / "backup")
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "never overwritten"):
+                INSTALLER.lidar_backup(root / "chain", root / "backup")
+
+    def test_gate_checks_the_preloader_before_the_drill(self):
+        order: list[str] = []
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with mock.patch.object(INSTALLER, "require_backup_outside_checkout",
+                                   side_effect=lambda path: Path(path)), \
+                 mock.patch.object(INSTALLER, "lidar_brom_identity"), \
+                 mock.patch.object(INSTALLER, "lidar_backup",
+                                   side_effect=lambda *a, **k: order.append("backup") or
+                                   root / "backup-manifest.json"), \
+                 mock.patch.object(INSTALLER, "lidar_verify_backup",
+                                   side_effect=lambda *a, **k: order.append("verify") or {}), \
+                 mock.patch.object(INSTALLER, "lidar_select_preloader",
+                                   side_effect=lambda *a, **k: order.append("preloader")), \
+                 mock.patch.object(INSTALLER, "lidar_drill",
+                                   side_effect=lambda *a, **k: order.append("drill")), \
+                 mock.patch.object(INSTALLER, "lidar_stock_boot_gate",
+                                   side_effect=lambda *a, **k: order.append("stock-boot")), \
+                 mock.patch("builtins.input", return_value=""):
+                INSTALLER.lidar_backup_and_drill(root / "chain", root / "backup",
+                                                 prompt=lambda _: "stock-boot-ok")
+        self.assertEqual(order, ["backup", "verify", "preloader", "drill", "stock-boot"])
+
+    def test_a_foreign_preloader_is_refused_before_the_drill(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                stack.enter_context(mock.patch.object(
+                    INSTALLER, "LIDAR_PRELOADER_SHA256", hashlib.sha256(b"2019").hexdigest()))
+                with mock.patch.object(INSTALLER, "require_backup_outside_checkout",
+                                       side_effect=lambda path: Path(path)), \
+                     mock.patch("builtins.input", return_value=""):
+                    with self.assertRaisesRegex(INSTALLER.InstallerError,
+                                                "--lidar-preloader PATH"):
+                        INSTALLER.lidar_backup_and_drill(root / "chain", backup)
+            self.assertEqual(brom.writes, [])
+            self.assertFalse((backup / INSTALLER.LIDAR_DRILL_REPORT).exists())
+
+    def test_supplied_preloader_is_used_only_when_boot0_is_not_the_pinned_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "boot0.bin").write_bytes(b"2023-generation")
+            (root / "boot1.bin").write_bytes(b"unit-boot1")
+            records = {"boot0": {"file": "boot0.bin"}, "boot1": {"file": "boot1.bin"}}
+            good = root / "owner-preloader.img"
+            good.write_bytes(b"2019-build")
+            wrong = root / "wrong.img"
+            wrong.write_bytes(b"other")
+            output = io.StringIO()
+            with mock.patch.object(INSTALLER, "LIDAR_PRELOADER_SHA256",
+                                   hashlib.sha256(b"2019-build").hexdigest()), \
+                 contextlib.redirect_stdout(output):
+                self.assertEqual(INSTALLER.lidar_select_preloader(root, records, good), good)
+                self.assertIn("2023 build", output.getvalue())
+                self.assertIn("RPMB anti-rollback", output.getvalue())
+                with self.assertRaisesRegex(INSTALLER.InstallerError, "is not the pinned 2019 build"):
+                    INSTALLER.lidar_select_preloader(root, records, wrong)
+                with self.assertRaisesRegex(INSTALLER.InstallerError, "--lidar-preloader PATH"):
+                    INSTALLER.lidar_select_preloader(root, records, None)
+                (root / "boot0.bin").write_bytes(b"2019-build")
+                self.assertEqual(INSTALLER.lidar_select_preloader(root, records, None),
+                                 root / "boot0.bin")
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "full backup of both boot"):
+                INSTALLER.lidar_select_preloader(root, {"boot0": {"file": "boot0.bin"}}, good)
+
+    def test_restore_needs_the_typed_token_and_writes_boot1_from_the_same_unit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                stack.enter_context(mock.patch.object(INSTALLER, "require_backup_outside_checkout",
+                                                      side_effect=lambda path: Path(path)))
+                stack.enter_context(mock.patch.object(INSTALLER, "validate_lidar_chain_tools",
+                                                      side_effect=lambda path: Path(path)))
+                INSTALLER.lidar_backup(root / "chain", backup)
+                originals = dict(brom.areas)
+                for name in ("boot0", "expdb"):
+                    brom.areas[name] = bytes(len(originals[name]))
+                with self.assertRaisesRegex(INSTALLER.InstallerError, "not confirmed"):
+                    INSTALLER.lidar_restore_stock(root / "chain", backup, prompt=lambda _: "yes")
+                self.assertEqual(brom.writes, [])
+                INSTALLER.lidar_restore_stock(root / "chain", backup,
+                                              prompt=lambda _: INSTALLER.LIDAR_RESTORE_TOKEN)
+            for name in INSTALLER.LIDAR_RESTORE_ORDER:
+                self.assertEqual(brom.areas[name], originals[name], name)
+            self.assertIn("boot1", {name for name, _, _ in brom.writes})
+            boot0_offsets = [offset for name, offset, _ in brom.writes if name == "boot0"]
+            self.assertEqual(boot0_offsets[-1], 0)
+
+    def test_restore_refuses_a_backup_from_a_different_unit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                stack.enter_context(mock.patch.object(INSTALLER, "require_backup_outside_checkout",
+                                                      side_effect=lambda path: Path(path)))
+                stack.enter_context(mock.patch.object(INSTALLER, "validate_lidar_chain_tools",
+                                                      side_effect=lambda path: Path(path)))
+                INSTALLER.lidar_backup(root / "chain", backup)
+                gpt = bytearray(brom.areas["gpt"])
+                gpt[56:72] = bytes(range(16, 32))
+                brom.areas["gpt"] = bytes(gpt)
+                with self.assertRaisesRegex(INSTALLER.InstallerError,
+                                            "different unit"):
+                    INSTALLER.lidar_restore_stock(
+                        root / "chain", backup,
+                        prompt=lambda _: INSTALLER.LIDAR_RESTORE_TOKEN)
+            self.assertEqual(brom.writes, [])
+
+    def test_restore_refuses_a_backup_without_a_unit_identity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                stack.enter_context(mock.patch.object(INSTALLER, "require_backup_outside_checkout",
+                                                      side_effect=lambda path: Path(path)))
+                stack.enter_context(mock.patch.object(INSTALLER, "validate_lidar_chain_tools",
+                                                      side_effect=lambda path: Path(path)))
+                INSTALLER.lidar_backup(root / "chain", backup)
+                manifest_path = backup / INSTALLER.LIDAR_BACKUP_MANIFEST
+                manifest = json.loads(manifest_path.read_text())
+                del manifest["unit"]
+                manifest_path.write_text(json.dumps(manifest))
+                with self.assertRaisesRegex(INSTALLER.InstallerError, "unit"):
+                    INSTALLER.lidar_restore_stock(
+                        root / "chain", backup,
+                        prompt=lambda _: INSTALLER.LIDAR_RESTORE_TOKEN)
+            self.assertEqual(brom.writes, [])
+
+    def test_restore_refuses_a_boot1_file_that_does_not_match_its_digest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                stack.enter_context(mock.patch.object(INSTALLER, "require_backup_outside_checkout",
+                                                      side_effect=lambda path: Path(path)))
+                stack.enter_context(mock.patch.object(INSTALLER, "validate_lidar_chain_tools",
+                                                      side_effect=lambda path: Path(path)))
+                INSTALLER.lidar_backup(root / "chain", backup)
+                boot1 = bytearray((backup / "boot1.bin").read_bytes())
+                boot1[0] ^= 0xFF
+                (backup / "boot1.bin").write_bytes(bytes(boot1))
+                with self.assertRaisesRegex(INSTALLER.InstallerError, "boot1"):
+                    INSTALLER.lidar_restore_stock(
+                        root / "chain", backup,
+                        prompt=lambda _: INSTALLER.LIDAR_RESTORE_TOKEN)
+            self.assertEqual(brom.writes, [])
+
+    def test_restore_fails_when_boot1_readback_does_not_match(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                stack.enter_context(mock.patch.object(INSTALLER, "require_backup_outside_checkout",
+                                                      side_effect=lambda path: Path(path)))
+                stack.enter_context(mock.patch.object(INSTALLER, "validate_lidar_chain_tools",
+                                                      side_effect=lambda path: Path(path)))
+                INSTALLER.lidar_backup(root / "chain", backup)
+                brom.mismatch = "boot1"
+                with self.assertRaisesRegex(INSTALLER.InstallerError,
+                                            "restore boot1: readback does not match"):
+                    INSTALLER.lidar_restore_stock(
+                        root / "chain", backup,
+                        prompt=lambda _: INSTALLER.LIDAR_RESTORE_TOKEN)
+
+    def test_a_reused_backup_with_a_foreign_preloader_is_refused_before_the_drill(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                manifest = INSTALLER.lidar_backup(root / "chain", backup)
+                stack.enter_context(mock.patch.object(
+                    INSTALLER, "LIDAR_PRELOADER_SHA256", hashlib.sha256(b"2019").hexdigest()))
+                with mock.patch.object(INSTALLER, "require_backup_outside_checkout",
+                                       side_effect=lambda path: Path(path)), \
+                     mock.patch("builtins.input", return_value=""):
+                    with self.assertRaisesRegex(INSTALLER.InstallerError,
+                                                "--lidar-preloader PATH"):
+                        INSTALLER.lidar_backup_and_drill(root / "chain", backup)
+            self.assertEqual(brom.writes, [])
+            self.assertFalse((backup / INSTALLER.LIDAR_DRILL_REPORT).exists())
+
+
+class LidarHardwareAcceptanceTests(unittest.TestCase):
+    """The CLI installer refuses an unaccepted descriptor unless told explicitly."""
+
+    def test_acceptance_table_matches_the_target_descriptors(self):
+        descriptors = {}
+        for path in (ROOT / "release/targets").glob("*.json"):
+            value = json.loads(path.read_text(encoding="utf-8"))
+            descriptors[value["target_id"]] = value["hardware_accepted"]
+        self.assertEqual(INSTALLER.TARGET_HARDWARE_ACCEPTED, descriptors)
+        self.assertEqual(set(descriptors), set(INSTALLER.TARGET_INDEX))
+
+    def test_unaccepted_target_is_refused_without_the_opt_in(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "hardware acceptance"):
+                INSTALLER.one_shot(
+                    None, None, cache_root=root / "cache", state_root=root / "state",
+                    release_tag="libreecho-v0.1.0", execute_hardware=True, target="lidar")
+        INSTALLER.require_target_hardware_acceptance("lidar", allow_unaccepted=True)
+        INSTALLER.require_target_hardware_acceptance("radar_puffin")
+
+    def test_stock_lidar_backs_up_before_the_chain_write(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "bundle.tar").write_bytes(b"bundle")
+            order: list[str] = []
+            manifest = {"boot": {"name": "boot.img", "sha256": "a" * 64}}
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(mock.patch.object(INSTALLER, "adb_forward_command"))
+                stack.enter_context(mock.patch.object(INSTALLER, "require_host_commands"))
+                stack.enter_context(mock.patch.object(INSTALLER, "prepare_fastboot_tools",
+                                                      return_value="fastboot"))
+                stack.enter_context(mock.patch.object(INSTALLER, "_require_lidar_pyusb"))
+                stack.enter_context(mock.patch.object(INSTALLER, "lidar_bootchain_required",
+                                                      return_value=True))
+                stack.enter_context(mock.patch.object(INSTALLER, "validate_lidar_chain"))
+                stack.enter_context(mock.patch.object(INSTALLER, "default_lidar_chain_dir",
+                                                      return_value=root / "chain"))
+                stack.enter_context(mock.patch.object(INSTALLER, "default_lidar_backup_dir",
+                                                      return_value=root / "backup"))
+                stack.enter_context(mock.patch.object(INSTALLER, "lidar_prepare_chain_tools"))
+                stack.enter_context(mock.patch.object(INSTALLER, "validate_lidar_chain_tools"))
+                stack.enter_context(mock.patch.object(INSTALLER, "lidar_build_chain_images"))
+                stack.enter_context(mock.patch.object(
+                    INSTALLER, "lidar_backup_and_drill",
+                    side_effect=lambda *a, **k: order.append("backup")))
+                chain_write = stack.enter_context(mock.patch.object(
+                    INSTALLER, "install_lidar_chain",
+                    side_effect=INSTALLER.InstallerError("stop after the chain write")))
+                stack.enter_context(mock.patch.object(
+                    INSTALLER, "_prepare", return_value=(manifest, root / "bundle.tar")))
+                stack.enter_context(mock.patch.object(INSTALLER, "validate_public_boot_image"))
+                with self.assertRaisesRegex(INSTALLER.InstallerError,
+                                            "stop after the chain write"):
+                    INSTALLER.one_shot(
+                        root / "release", None, cache_root=root / "cache",
+                        state_root=root / "state", release_tag="libreecho-v0.1.0",
+                        fastboot_bin="fastboot", adb_bin="adb", fastboot_serial="auto",
+                        execute_hardware=True, open_browser=False, target="lidar",
+                        build_lidar_chain=True, allow_unaccepted_target=True)
+        self.assertEqual(order, ["backup"])
+        self.assertEqual(chain_write.call_args.kwargs["backup_dir"], root / "backup")
+
+
+class LidarBackupBehaviourTests(unittest.TestCase):
+    """The Lidar install writes userdata and the two boot slots after the chain.
+
+    The stock-unit path first backs up the boot chain and proves a restore
+    (``lidar_backup_and_drill``); this class drives a unit already on Kaeru, so
+    its write shape stays userdata plus the boot slots, like Radar and Biscuit.
+    """
+
+    tag = "radar-puffin-v0.14.6"
+    prefix = "libreecho-lidar-v0.14.6"
+
+    def _release(self, root: Path) -> Path:
+        release = root / "release"
+        release.mkdir()
+        boot = bytearray(INSTALLER.BOOT_BYTES)
+        boot[:8] = b"ANDROID!"
+        struct.pack_into("<I", boot, 8, 1)
+        boot[64:64 + len(INSTALLER.BOOTOPT_LIDAR)] = INSTALLER.BOOTOPT_LIDAR
+        files = {
+            f"{self.prefix}-boot.img": bytes(boot),
+            f"{self.prefix}-ota-public-key.hex": b"a" * 64 + b"\n",
+            f"{self.prefix}-installer.py": b"# verified fixture installer\n",
+            f"{self.prefix}-release-notes.md": b"# fixture\n",
+        }
+        for name, data in files.items():
+            (release / name).write_bytes(data)
+        records = {name: {"name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                   for name, data in files.items()}
+        manifest = {
+            "schema": INSTALLER.SCHEMA, "release": self.tag, "board": "lidar",
+            "soc": "mt8167", "image_profile": "ota", "service_profile": "production",
+            "boot": records[f"{self.prefix}-boot.img"],
+            "ota_public_key": records[f"{self.prefix}-ota-public-key.hex"],
+            "features": [],
+            # Lidar has no Amonet payload: the manifest keeps the key and leaves
+            # the record empty.
+            "amonet": {},
+        }
+        bundle = release / f"{self.prefix}-initial-install.tar"
+        with tarfile.open(bundle, "w") as archive:
+            data = json.dumps(manifest).encode()
+            item = tarfile.TarInfo("manifest.json"); item.size = len(data)
+            archive.addfile(item, io.BytesIO(data))
+            for name in files:
+                if not name.endswith(("-installer.py", "-release-notes.md")):
+                    archive.add(release / name, arcname=name)
+        (release / f"{self.prefix}-SHA256SUMS").write_text(
+            "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+                    for path in sorted(release.iterdir()) if path.is_file()))
+        return release
+
+    def _command(self, calls):
+        def run(argv, timeout, *, check=True):
+            calls.append(list(argv))
+            if argv[-2:] == ["oem", "kaeru-version"]:
+                return subprocess.CompletedProcess(argv, 0, "", "(bootloader) kaeru-v2\nOKAY\n")
+            if "partition-size:" in argv[-1]:
+                name = argv[-1].split(":", 1)[1]
+                value = "0x1000000" if name in ("boot_a", "boot_b") else ""
+                return subprocess.CompletedProcess(argv, 0, "", f"partition-size:{name}: {value}\n")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return run
+
+    def test_lidar_writes_only_userdata_and_boot_slots(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            release = self._release(root)
+            calls: list = []
+            formatted: list = []
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(mock.patch.object(INSTALLER, "require_host_commands"))
+                stack.enter_context(mock.patch.object(INSTALLER, "prepare_fastboot_tools", return_value="fake-fastboot"))
+                stack.enter_context(mock.patch.object(INSTALLER, "fastboot_devices", return_value=["SERIAL"]))
+                stack.enter_context(mock.patch.object(INSTALLER, "select_fastboot_serial", return_value="SERIAL"))
+                stack.enter_context(mock.patch.object(INSTALLER, "wait_for_fastboot_serial", return_value="SERIAL"))
+                stack.enter_context(mock.patch.object(INSTALLER, "verify_fastboot_product", return_value="lidar"))
+                stack.enter_context(mock.patch.object(
+                    INSTALLER, "format_userdata_in_fastboot", side_effect=lambda *a, **k: formatted.append("userdata")))
+                stack.enter_context(mock.patch.object(INSTALLER, "reboot_to_installed_system"))
+                stack.enter_context(mock.patch.object(INSTALLER, "wait_for_first_boot_adb"))
+                stack.enter_context(mock.patch.object(INSTALLER, "collect_adb_diagnostics"))
+                stack.enter_context(mock.patch.object(INSTALLER, "verify_adb_payload_readback"))
+                stack.enter_context(mock.patch.object(INSTALLER, "stage_device_features"))
+                stack.enter_context(mock.patch.object(INSTALLER, "_complete_install", return_value={"phase": "WEBUI_FORWARDED"}))
+                expdb_gate = stack.enter_context(mock.patch.object(
+                    INSTALLER, "require_lidar_expdb_generation", return_value="kaeru-v2"))
+                # Host dependencies belong to the preflight; this test drives the
+                # write shape with a stubbed transport.
+                stack.enter_context(mock.patch.object(INSTALLER, "_require_lidar_pyusb"))
+                stack.enter_context(mock.patch.object(INSTALLER, "_run_command", side_effect=self._command(calls)))
+                result = INSTALLER.one_shot(
+                    release, None, cache_root=root / "cache", state_root=root / "state",
+                    install_id="test", release_tag=self.tag, fastboot_bin="fake-fastboot",
+                    adb_bin="fake-adb", fastboot_serial="auto", execute_hardware=True,
+                    open_browser=False, target="lidar", allow_unaccepted_target=True)
+
+        self.assertEqual(result["phase"], "WEBUI_FORWARDED")
+        self.assertEqual(formatted, ["userdata"])
+        expdb_gate.assert_called()
+        flashed = [call[call.index("flash") + 1] for call in calls if "flash" in call]
+        self.assertEqual(flashed, ["boot_a", "boot_b"])
+        self.assertEqual(set(flashed) | set(formatted), {"userdata", "boot_a", "boot_b"})
+        self.assertEqual(flashed, INSTALLER.TARGET_INDEX["lidar"]["boot_slots"])
+        lowered = " ".join(" ".join(call) for call in calls).lower()
+        for forbidden in ("erase", "pull", "dump"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, lowered)
+        # Radar and Biscuit keep the same userdata-only shape.
+        for target in ("radar_puffin", "biscuit"):
+            self.assertEqual(set(INSTALLER.TARGET_INDEX[target]["boot_slots"]) | {"userdata"},
+                             {"userdata", "boot_a", "boot_b"})
+
+    def test_formatting_lidar_userdata_flashes_only_userdata(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fake_executable(root, "mke2fs")
+            fake_executable(root, "dumpe2fs")
+            flashes: list = []
+            budgets: list = []
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(mock.patch.object(INSTALLER, "verify_fastboot_product", return_value="lidar"))
+                stack.enter_context(mock.patch.object(
+                    INSTALLER, "_fastboot_partition_size", return_value=9974751 * 512))
+                stack.enter_context(mock.patch.object(INSTALLER, "_userdata_ext4_features", return_value="extents"))
+                stack.enter_context(mock.patch.object(INSTALLER, "_run_command",
+                                                      return_value=subprocess.CompletedProcess([], 0, "", "")))
+                def write_sparse(_raw, sparse, _size, _metadata, budget):
+                    budgets.append(budget)
+                    Path(sparse).write_bytes(b"sparse")
+                    return 1234
+                def validate_sparse(_sparse, _size, budget):
+                    budgets.append(budget)
+                    return 1234
+                stack.enter_context(mock.patch.object(INSTALLER, "_write_userdata_sparse", side_effect=write_sparse))
+                stack.enter_context(mock.patch.object(INSTALLER, "_validate_android_sparse_image", side_effect=validate_sparse))
+                stack.enter_context(mock.patch.object(INSTALLER, "_run_command_with_heartbeat",
+                                                      side_effect=lambda argv, *a, **k: flashes.append(list(argv))))
+                INSTALLER.format_userdata_in_fastboot(str(root / "fastboot"), "SERIAL", 30)
+        self.assertEqual(len(flashes), 1)
+        self.assertEqual(flashes[0][flashes[0].index("flash") + 1], "userdata")
+        self.assertEqual(budgets, [INSTALLER.USERDATA_WRITE_BUDGETS["lidar"]] * 2)
 
 
 class RadarKaeruMigrationKitTests(unittest.TestCase):
@@ -2130,6 +3279,175 @@ class UserdataRegressionIntegrationTests(unittest.TestCase):
             text=True, capture_output=True, timeout=900,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class DonorDerivedArtifactGateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def artifact(self, name: str, data: bytes = b"clean release payload") -> Path:
+        path = self.root / name
+        path.write_bytes(data)
+        return path
+
+    def test_accepts_a_clean_artifact(self) -> None:
+        PREPARE_RELEASE.reject_donor_derived_artifacts(
+            [self.artifact("ota.tar")])
+
+    def test_refuses_a_signature_declared_by_the_target_rules(self) -> None:
+        path = self.artifact("boot.img", b"\x88\x16\x88\x58" + b"\0" * 60)
+        rules = SimpleNamespace(
+            BOOT_CHAIN_SIGNATURES=(("test boot header", b"\x88\x16\x88\x58"),))
+        # The same bytes pass when the target does not declare the signature.
+        PREPARE_RELEASE.reject_donor_derived_artifacts([path])
+        with self.assertRaises(SystemExit) as failure:
+            PREPARE_RELEASE.reject_donor_derived_artifacts([path], rules=rules)
+        self.assertIn("test boot header", str(failure.exception))
+
+    def test_refuses_findings_from_the_target_hook(self) -> None:
+        path = self.artifact("bundle.tar")
+        rules = SimpleNamespace(
+            check_artifacts=lambda artifacts: [f"{path}: refused by the target hook"])
+        with self.assertRaises(SystemExit) as failure:
+            PREPARE_RELEASE.reject_donor_derived_artifacts([path], rules=rules)
+        self.assertIn("refused by the target hook", str(failure.exception))
+
+    def test_rules_schema_constrains_the_generator_manifest(self) -> None:
+        payload = b"donor tail bytes"
+        path = self.artifact("payload.bin", payload)
+        manifest = self.root / "donor-artifacts.json"
+        manifest.write_text(json.dumps({
+            "schema": "example-donor-artifacts-v1",
+            "artifacts": [{
+                "name": "tee1-stage.bin",
+                "sha256": hashlib.sha256(payload).hexdigest(),
+            }],
+        }))
+        rules = SimpleNamespace(DONOR_MANIFEST_SCHEMA="example-donor-artifacts-v1")
+        with self.assertRaises(SystemExit) as failure:
+            PREPARE_RELEASE.reject_donor_derived_artifacts(
+                [path], manifest, rules=rules)
+        self.assertIn("matches donor artifact", str(failure.exception))
+        with self.assertRaises(SystemExit) as failure:
+            PREPARE_RELEASE.reject_donor_derived_artifacts(
+                [path], manifest, rules=SimpleNamespace(
+                    DONOR_MANIFEST_SCHEMA="another-target-v1"))
+        self.assertIn("malformed", str(failure.exception))
+
+    def test_component_gate_cli_calls_the_shared_scan(self) -> None:
+        path = self.artifact("boot.img", b"\x88\x16\x88\x58" + b"\0" * 60)
+        rules_path = self.root / "target-rules.py"
+        rules_path.write_text(
+            'BOOT_CHAIN_SIGNATURES = (("test boot header", b"\\x88\\x16\\x88\\x58"),)\n')
+        result = subprocess.run([
+            sys.executable, str(ROOT / "tools/check-release-components.py"),
+            "--artifacts", str(path), "--target-rules", str(rules_path),
+        ], text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("test boot header", result.stderr)
+        without_rules = subprocess.run([
+            sys.executable, str(ROOT / "tools/check-release-components.py"),
+            "--artifacts", str(path),
+        ], text=True, capture_output=True)
+        self.assertEqual(without_rules.returncode, 0, without_rules.stderr)
+
+
+class LidarDonorArtifactGateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def artifact(self, name: str, data: bytes = b"clean release payload") -> Path:
+        path = self.root / name
+        path.write_bytes(data)
+        return path
+
+    def test_accepts_a_clean_artifact(self) -> None:
+        # The radio gate opens supported containers, so the clean fixture must
+        # be a real tar rather than a plain file carrying a .tar name.
+        path = self.root / "ota.tar"
+        payload = b"clean release payload"
+        with tarfile.open(path, "w") as archive:
+            info = tarfile.TarInfo("payload.bin")
+            info.size = len(payload)
+            archive.addfile(info, io.BytesIO(payload))
+        PREPARE_RELEASE.reject_donor_derived_artifacts([path], rules=LIDAR_RULES)
+
+    def test_refuses_an_mtk_preloader_lk_or_tee_header(self) -> None:
+        path = self.artifact("boot.img", b"\x88\x16\x88\x58" + b"\0" * 60)
+        with self.assertRaises(SystemExit) as failure:
+            PREPARE_RELEASE.reject_donor_derived_artifacts(
+                [path], rules=LIDAR_RULES)
+        self.assertIn("MTK preloader/LK/TEE header", str(failure.exception))
+
+    def test_refuses_an_emmc_boot_preloader(self) -> None:
+        path = self.artifact("preloader.bin", b"EMMC_BOOT" + b"\0" * 60)
+        with self.assertRaises(SystemExit) as failure:
+            PREPARE_RELEASE.reject_donor_derived_artifacts(
+                [path], rules=LIDAR_RULES)
+        self.assertIn("eMMC boot preloader", str(failure.exception))
+
+    def test_radar_and_biscuit_mtk_shaped_assets_still_pass(self) -> None:
+        # Radar and Biscuit releases ship MTK-headed LK/boot and Amonet images.
+        for name, data in (
+            ("lk.img", b"\x88\x16\x88\x58\0\0\0\0LK\0" + b"\0" * 60),
+            ("boot.img", b"\x88\x16\x88\x58" + b"\0" * 60),
+            ("preloader.bin", b"EMMC_BOOT" + b"\0" * 60),
+        ):
+            with self.subTest(name=name):
+                path = self.artifact(name, data)
+                PREPARE_RELEASE.reject_donor_derived_artifacts([path])
+                with self.assertRaises(SystemExit):
+                    PREPARE_RELEASE.reject_donor_derived_artifacts(
+                        [path], rules=LIDAR_RULES)
+
+    def test_refuses_gbl_by_extension_magic_and_name(self) -> None:
+        for name, data in (
+            ("radio.gbl", b"whatever"),
+            ("blob.bin", bytes.fromhex("eb17a603") + b"\0" * 60),
+            ("xncp-fw.bin", b"renamed radio image"),
+        ):
+            with self.subTest(name=name):
+                path = self.artifact(name, data)
+                # Other targets' release scans are unchanged.
+                PREPARE_RELEASE.reject_donor_derived_artifacts([path])
+                with self.assertRaises(SystemExit):
+                    PREPARE_RELEASE.reject_donor_derived_artifacts(
+                        [path], rules=LIDAR_RULES)
+
+    def test_refuses_a_digest_from_the_generator_manifest(self) -> None:
+        payload = b"donor tail bytes"
+        path = self.artifact("payload.bin", payload)
+        manifest = self.root / "donor-artifacts.json"
+        manifest.write_text(json.dumps({
+            "schema": LIDAR_RULES.DONOR_MANIFEST_SCHEMA,
+            "artifacts": [{
+                "name": "tee1-stage.bin",
+                "sha256": hashlib.sha256(payload).hexdigest(),
+            }],
+        }))
+        with self.assertRaises(SystemExit) as failure:
+            PREPARE_RELEASE.reject_donor_derived_artifacts(
+                [path], manifest, rules=LIDAR_RULES)
+        self.assertIn("matches donor artifact", str(failure.exception))
+
+    def test_component_gate_cli_calls_the_shared_scan(self) -> None:
+        path = self.artifact("boot.img", b"\x88\x16\x88\x58" + b"\0" * 60)
+        result = subprocess.run([
+            sys.executable, str(ROOT / "tools/check-release-components.py"),
+            "--artifacts", str(path),
+            "--target-rules", str(ROOT / "tools/lidar_release_rules.py"),
+        ], text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MTK preloader/LK/TEE header", result.stderr)
+        radar = subprocess.run([
+            sys.executable, str(ROOT / "tools/check-release-components.py"),
+            "--artifacts", str(path),
+        ], text=True, capture_output=True)
+        self.assertEqual(radar.returncode, 0, radar.stderr)
 
 
 if __name__ == "__main__":

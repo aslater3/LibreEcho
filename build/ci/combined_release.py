@@ -41,21 +41,45 @@ def _link_or_copy(source, destination):
     return destination
 
 
+FEATURES = ("airplay2", "assistant", "stt", "tts", "wakeword")
+# AirPlay compiles product code into the shared engine.  build/build.sh
+# selects -DLIBREECHO_TARGET_LIDAR and a separate cache entry for Lidar, so a
+# Lidar payload is a real variant; every other target shares one build.
+AIRPLAY_VARIANT_TARGETS = frozenset({"lidar"})
+
+
+def _feature_variant(feature, target):
+    return "lidar" if feature == "airplay2" and target in AIRPLAY_VARIANT_TARGETS else "shared"
+
+
 def assert_parity(runs):
     reference = next(iter(runs.values()))
     sources = (reference / "release-source-commits.txt").read_bytes()
-    # Userspace and feature payloads are shared by every target regardless of
-    # kernel arch, so they must still be byte-identical across the set.
-    shared = [f"features/{f}.{s}" for f in ("airplay2", "assistant", "stt", "tts", "wakeword")
-              for s in ("squashfs", "manifest.json")]
-    for run in runs.values():
+    for target, run in runs.items():
         if (run / "release-source-commits.txt").read_bytes() != sources:
             raise ValueError("combined release source sets differ")
-        for name in shared:
-            a, b = reference / name, run / name
-            if (a.is_symlink() or b.is_symlink() or not a.is_file() or not b.is_file()
-                    or hashlib.sha256(a.read_bytes()).digest() != hashlib.sha256(b.read_bytes()).digest()):
-                raise ValueError("combined release code parity mismatch or missing shared input: " + name)
+        for feature in FEATURES:
+            for suffix in ("squashfs", "manifest.json"):
+                name = f"features/{feature}.{suffix}"
+                path = run / name
+                if path.is_symlink() or not path.is_file():
+                    raise ValueError("combined release code parity mismatch or missing shared input: " + name)
+    # Userspace and feature payloads are shared by every target regardless of
+    # kernel arch.  Only a genuine target variant is compared within its own
+    # group: Lidar's AirPlay payload and manifest never have to match the
+    # Radar/Biscuit build.
+    for feature in FEATURES:
+        groups = {}
+        for target, run in runs.items():
+            groups.setdefault(_feature_variant(feature, target), []).append(run)
+        for group in groups.values():
+            anchor = group[0]
+            for run in group[1:]:
+                for suffix in ("squashfs", "manifest.json"):
+                    name = f"features/{feature}.{suffix}"
+                    a, b = anchor / name, run / name
+                    if hashlib.sha256(a.read_bytes()).digest() != hashlib.sha256(b.read_bytes()).digest():
+                        raise ValueError("combined release code parity mismatch or missing shared input: " + name)
     # Kernel inputs only have to match within one kernel build: the arm32
     # targets share one build, while an arm64 target compiles its own kernel.
     groups = {}

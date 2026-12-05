@@ -136,7 +136,13 @@
       ],
       "binary_sha256": "43b2933a79dfdf0a000a21c4ccafc7333676e94b85e58033fdf33848146d8d30",
       "source_archive_sha256": "20df7ae5154b3830355f8ab4269123a87affdea59fe74fe9292a91d0d7e17b2f",
-      "config": "tools/mt8163-arm32/wpa-supplicant/wpa_supplicant-2.10.config"
+      "config": "tools/mt8163-arm32/wpa-supplicant/wpa_supplicant-2.10.config",
+      "target_variants": {
+        "lidar": {
+          "config": "tools/mt8167-arm64/wpa-supplicant/wpa_supplicant-2.10.config",
+          "config_sha256": "a1b9aebbe33d0dcd51cbda51d69f9fa2945a0e5ee18ba5e4aa495a28325e0bb6"
+        }
+      }
     },
     {
       "id": "libnl",
@@ -350,8 +356,8 @@
     },
     {
       "id": "amonet-installer",
-      "name": "Amonet fastbrick ZIPs (pinned, operator-supplied)",
-      "version": "amonet-radar-v1.0.0 / amonet-biscuit-v2.0.0",
+      "name": "Amonet ZIPs and locally built Lidar chain (operator-supplied)",
+      "version": "amonet-radar-v1.0.0 / amonet-biscuit-v2.0.0 / lidar-chain-owner-built",
       "license": "NOASSERTION",
       "release_status": "not-redistributed",
       "distribution_scope": "external-user-supplied",

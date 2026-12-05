@@ -36,6 +36,8 @@ for ((i=0; i<${#options[@]}; i++)); do
     --adb-bin) adb_bin="$(option_value --adb-bin)" ;;
     --fastboot-serial) serial="$(option_value --fastboot-serial \
       "set SERIAL to the device serial from 'fastboot devices' or 'adb devices', or pass auto")" ;;
+    --amonet-zip) option_value --amonet-zip "path to the pinned Amonet ZIP" >/dev/null ;;
+    --lidar-backup-dir) option_value --lidar-backup-dir "host directory for the Lidar boot-chain backup" >/dev/null ;;
     --state-root) state_root="$(option_value --state-root)" ;;
     --install-id) install_id="$(option_value --install-id)" ;;
   esac
@@ -53,7 +55,7 @@ if [[ -z "$target" && ( "$action" == continue-one-shot || "$reinstall" == 1 ) ]]
     target="$(python3 -c '
 import json, sys
 board = json.load(open(sys.argv[1])).get("board", "radar_puffin")
-print(board if board in ("radar_puffin", "biscuit") else "")
+print(board if board in ("radar_puffin", "biscuit", "lidar") else "")
 ' "$state_file")"
     if [[ -n "$target" ]]; then echo "Target from saved installer state: $target"; fi
   fi
@@ -68,6 +70,7 @@ if [[ -z "$target" && ( "$action" == continue-one-shot || "$reinstall" == 1 ) &&
     case "$adb_product" in
       *radar*|*puffin*) target=radar_puffin ;;
       *biscuit*) target=biscuit ;;
+      *lidar*) target=lidar ;;
     esac
     if [[ -n "$target" ]]; then echo "Target from bound ADB device identity: $target"; fi
   done
@@ -85,6 +88,7 @@ if [[ -z "$target" ]]; then
   case "$product" in
     *'product: RADAR'*) target=radar_puffin ;;
     *'product: BISCUIT'*) target=biscuit ;;
+    *'product: LIDAR'*) target=lidar ;;
     *) echo 'ERROR: unknown product; explicit --target required' >&2; exit 2 ;;
   esac
 fi
@@ -97,7 +101,9 @@ release_suffix() {
 
 case "$target" in
   radar_puffin) slug=radar-puffin ;;
+  lidar) slug=lidar ;;
   biscuit) slug=biscuit ;;
+  lidar) slug=lidar ;;
   *) echo "ERROR: unknown target: $target" >&2; exit 2 ;;
 esac
 

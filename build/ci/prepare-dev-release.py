@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
@@ -16,7 +17,8 @@ from typing import NoReturn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from amonet_pins import amonet_record
-from target_registry import DEFAULT, asset_prefix, contract_target, descriptor_sha256, hardware_accepted, load_target
+from target_registry import (DEFAULT, asset_prefix, contract_target, descriptor_sha256, hardware_accepted,
+                             load_target, verification_contract)
 from ota_v2_product import (  # noqa: E402
     load_feature_contract,
     validate_control_tar,
@@ -26,10 +28,34 @@ from ota_v2_product import (  # noqa: E402
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 FEATURES = ("airplay2", "tts", "wakeword", "stt", "assistant")
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def fail(message: str) -> NoReturn:
     raise SystemExit(f"ERROR: {message}")
+
+
+def release_rules_path(target: str) -> Path | None:
+    """Return the target's release rules module when its branch ships one."""
+    path = ROOT / "tools" / f"{target}_release_rules.py"
+    return path if path.is_file() and not path.is_symlink() else None
+
+
+def check_release_artifacts(target: str, artifacts: list[Path]) -> None:
+    """Run the target's release rules scan over the prepared assets."""
+    rules = release_rules_path(target)
+    if rules is None:
+        return
+    command = [
+        sys.executable, str(ROOT / "tools/check-release-components.py"),
+        "--target-rules", str(rules),
+    ]
+    for path in artifacts:
+        command.extend(["--artifacts", str(path)])
+    result = subprocess.run(command, text=True, capture_output=True)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        fail(f"release artifact gate failed: {detail}")
 
 
 def sha256(path: Path) -> str:
@@ -248,6 +274,7 @@ def prepare_complete_initial_install(
     all_files = sorted(path for path in output.iterdir() if path.is_file())
     sums = output / f"{prefix}-SHA256SUMS"
     sums.write_text("".join(f"{sha256(path)}  {path.name}\n" for path in all_files), encoding="ascii")
+    check_release_artifacts(target, all_files)
     return release_tag, len(all_files) + 1
 
 
@@ -373,7 +400,7 @@ def main() -> int:
     verification = run / "verify.log"
     regular(verification)
     verify_text = verification.read_text(encoding="utf-8")
-    if "arm32_recovery_image_contract=PASS" not in verify_text or "status=PREPARED_NOT_FLASHED" not in verify_text:
+    if verification_contract(target) not in verify_text or "status=PREPARED_NOT_FLASHED" not in verify_text:
         fail("independent image verification did not pass")
 
     output = args.output_dir.resolve()
@@ -516,6 +543,7 @@ def main() -> int:
         print("signed=1")
         print("ota_bundle=1")
         return 0
+    check_release_artifacts(target, copied)
     print(f"release_dir={output}")
     print(f"release_tag={release_tag_prefix}-{args.product_commit[:7]}-{source_set_id}-{artifact_set_id}")
     print(f"release_prefix={prefix}")
