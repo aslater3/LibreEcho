@@ -128,9 +128,11 @@ SHA-256 and refuses any other file.
 The Echo Plus 2nd Gen takes no ZIP. Pass `--build-lidar-chain` and the
 installer builds Kaeru and Koboreru on your machine from the unit's own `lk_a`
 and `tee1`, at the pinned Kaeru and Koboreru commits, then supplies the signed
-2019 preloader from your own BOOT0 backup when it matches the pinned digest (a
-unit that already carries the newer 2023 preloader is unsupported for now, and
-LibreEcho does not host or link the 2019 image). The build needs the Arm GNU
+2019 preloader from your own BOOT0 backup when it matches the pinned digest. If
+your BOOT0 holds another generation, for example the 2023 preloader, pass your
+own 2019 copy with `--lidar-preloader PATH`; LibreEcho does not host or link it,
+the installer refuses any other digest, and the 2023 build cannot take its
+place. The build needs the Arm GNU
 Toolchain 15.2.Rel1 (both `arm-none-linux-gnueabihf-` and `arm-none-eabi-`),
 `git`, `make` and `python3` with `venv` and `pip`; the installer names any
 missing program before it clones anything. A unit is supported only when its

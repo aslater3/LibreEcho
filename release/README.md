@@ -92,10 +92,10 @@ and `tee1` at the pinned Kaeru and Koboreru commits (`--build-lidar-chain`).
 It supplies the signed 2019 preloader from the unit's own BOOT0 backup
 when it matches the pinned digest. A unit is supported only when its BOOT0
 holds the pinned 2019 preloader and its `lk_a` and `tee1` match a reviewed
-donor; no such unit has been confirmed yet. A unit that already carries the
-newer 2023
-preloader is unsupported for now, and whether Amazon still serves the 2019
-image in an accessible update is an open question. The host build needs the
+donor; no such unit has been confirmed yet. If the unit's BOOT0 holds another
+generation, for example the newer 2023 preloader, the owner must pass their own
+2019 copy with `--lidar-preloader PATH`; LibreEcho does not host or link it, and
+the 2023 build cannot take its place. The host build needs the
 Arm GNU Toolchain 15.2.Rel1 (both `arm-none-linux-gnueabihf-` and
 `arm-none-eabi-`), `git`, `make` and `python3` with `venv` and `pip`.
 It checks the preloader against the pinned

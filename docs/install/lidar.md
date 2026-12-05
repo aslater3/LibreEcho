@@ -96,6 +96,11 @@ build cannot take its place: it enforces RPMB anti-rollback, and the chain only
 writes the 2019 preloader. Writing any other preloader generation can brick the
 chain against RPMB.
 
+The development unit shipped with the 2023 preloader and was converted to the
+2019 build through a reference kit. That one run is the only hardware evidence
+for the conversion so far; the port plan records it under "Preloader route
+decision" (tracked in [issue #394](https://github.com/aslater3/LibreEcho/issues/394)).
+
 The stock `lk_a` and `tee1` must also be a reviewed build: their SHA-256
 digests are in [`release/lidar-donors.json`](../../release/lidar-donors.json)
 with the firmware each came from. The installer refuses an unknown donor before
