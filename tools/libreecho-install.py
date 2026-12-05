@@ -1317,9 +1317,10 @@ LIDAR_BACKUP_SET = (
     ("tee1", 0x500000),
     ("expdb", 0xA00000),
 )
-# boot0's sector 0 is rewritten last; boot1 is verified and never written.
+# boot0's sector 0 is rewritten last; the drill verifies boot1 and never writes it.
 LIDAR_DRILL_ORDER = ("gpt", "gpt_backup", "expdb", "tee1", "boot0")
-LIDAR_NEVER_WRITE = frozenset({"boot1"})
+# Only lidar-restore may write boot1, from this unit's own verified backup.
+LIDAR_CONDITIONAL_WRITE = frozenset({"boot1"})
 LIDAR_BACKUP_MANIFEST = "backup-manifest.json"
 LIDAR_DRILL_REPORT = "drill-report.json"
 LIDAR_STOCK_BOOT_REPORT = "stock-boot-report.json"
@@ -1441,10 +1442,14 @@ def lidar_brom_read(chain_dir: Path | str, name: str, size: int, *, timeout: flo
 
 
 def lidar_brom_write(chain_dir: Path | str, name: str, offset: int, data: bytes,
-                     *, timeout: float = 1200) -> None:
-    """Write one aligned slice back through the BROM tool, which readback-verifies."""
-    if name in LIDAR_NEVER_WRITE:
-        raise InstallerError(f"{name} (eMMC boot area 2) is never written")
+                     *, timeout: float = 1200, restore: bool = False) -> None:
+    """Write one aligned slice back through the BROM tool, which readback-verifies.
+
+    boot1 (eMMC boot area 2) is device-unique and only a stock restore may write
+    it, from this unit's verified backup.
+    """
+    if name in LIDAR_CONDITIONAL_WRITE and not restore:
+        raise InstallerError(f"{name} (eMMC boot area 2) is written only by lidar-restore")
     if not data or len(data) % LIDAR_SECTOR_BYTES or offset % LIDAR_SECTOR_BYTES:
         raise InstallerError(f"{name}: the write is not 512-byte aligned")
     with tempfile.TemporaryDirectory(prefix="libreecho-lidar-") as temporary:
@@ -1460,6 +1465,21 @@ def _lidar_refuse_kaeru_expdb(name: str, data: bytes | None) -> None:
         raise InstallerError(
             "expdb starts with the Kaeru magic; this unit already runs Kaeru, "
             "so neither backup nor drill may touch expdb")
+
+
+def _lidar_gpt_disk_guid(gpt: bytes) -> str:
+    """Return the GPT disk identifier that names this unit's eMMC.
+
+    It sits in the user area, outside both boot areas, so it survives a chain
+    write and the zeroed area 2 that a full BOOT0 replacement leaves behind.
+    boot1 itself cannot prove the unit because restoring it is the point.
+    """
+    if len(gpt) < 92 or gpt[:8] != b"EFI PART":
+        raise InstallerError("the GPT area has no EFI PART header; the unit identity is unreadable")
+    header_size = struct.unpack_from("<I", gpt, 12)[0]
+    if header_size < 92 or header_size > len(gpt):
+        raise InstallerError("the GPT header size is invalid; the unit identity is unreadable")
+    return gpt[56:72].hex()
 
 
 def _lidar_backup_record(value: Any, area: str, size: int) -> dict[str, Any]:
@@ -1486,8 +1506,8 @@ def lidar_verify_backup(backup_dir: Path | str, manifest_path: Path | str) -> di
         raise InstallerError(f"backup manifest is missing or unreadable: {manifest_path}") from error
     except json.JSONDecodeError as error:
         raise InstallerError(f"manifest {manifest_path} is not JSON: {error}") from error
-    if not isinstance(value, dict) or set(value) != {"schema", "device", "files"}:
-        raise InstallerError("manifest: expected exactly schema, device and files")
+    if not isinstance(value, dict) or set(value) != {"schema", "device", "unit", "files"}:
+        raise InstallerError("manifest: expected exactly schema, device, unit and files")
     if value["schema"] != LIDAR_BACKUP_SCHEMA:
         raise InstallerError(f"manifest: schema must be {LIDAR_BACKUP_SCHEMA!r}")
     device = value["device"]
@@ -1497,6 +1517,11 @@ def lidar_verify_backup(backup_dir: Path | str, manifest_path: Path | str) -> di
     if (device["hwcode"] != "0x8167" or device["flash_bytes"] != LIDAR_FLASH_BYTES
             or device["boot_area_bytes"] != LIDAR_BOOT_AREA_BYTES):
         raise InstallerError("manifest: device geometry is not the Lidar geometry")
+    unit = value["unit"]
+    if (not isinstance(unit, dict) or set(unit) != {"gpt_disk_guid"}
+            or not isinstance(unit["gpt_disk_guid"], str)
+            or not re.fullmatch(r"[0-9a-f]{32}", unit["gpt_disk_guid"])):
+        raise InstallerError("manifest: unit must name the 16-byte gpt_disk_guid")
     files = value["files"]
     if not isinstance(files, dict):
         raise InstallerError("manifest: files must be an object")
@@ -1525,6 +1550,11 @@ def lidar_verify_backup(backup_dir: Path | str, manifest_path: Path | str) -> di
                             f"manifest pins {record['sha256']}")
     if findings:
         raise InstallerError("backup set is not usable: " + "; ".join(findings))
+    gpt_guid = _lidar_gpt_disk_guid(
+        (Path(backup_dir) / parsed["gpt"]["file"]).read_bytes())
+    if gpt_guid != unit["gpt_disk_guid"]:
+        raise InstallerError(
+            "manifest: gpt file holds a different disk identifier than unit.gpt_disk_guid")
     lidar_require_reviewed_donors(parsed)
     return parsed
 
@@ -1552,9 +1582,16 @@ def lidar_select_preloader(backup_dir: Path | str,
 
     The unit's own BOOT0 is used when it is the pinned build. Only otherwise is
     the owner-supplied file (``--lidar-preloader``) used, and it must match the
-    pinned digest. Any other generation is unsupported, so nothing is written.
-    The check runs before the restore drill, which is the first write.
+    pinned digest. Both boot areas must already be in the verified backup, so
+    the full backup exists before anything is written. Any other generation is
+    unsupported, and converting a 2023-preloader unit can brick against RPMB
+    anti-rollback, so say so before the drill's first write.
     """
+    for area in ("boot0", "boot1"):
+        if area not in records:
+            raise InstallerError(
+                f"the verified backup has no {area} entry; a full backup of both boot "
+                "areas is required before any chain write")
     boot0 = Path(backup_dir) / records["boot0"]["file"]
     digest = _sha256(boot0)
     if digest == LIDAR_PRELOADER_SHA256:
@@ -1564,6 +1601,12 @@ def lidar_select_preloader(backup_dir: Path | str,
             f"this unit's BOOT0 preloader is sha256:{digest}, not the pinned 2019 "
             f"build {LIDAR_PRELOADER_SHA256}. Supply your own copy of that build with "
             "--lidar-preloader PATH; nothing was written")
+    print(
+        "PRELOADER WARNING: this unit does not hold the pinned 2019 preloader; it may "
+        "carry the newer 2023 build, which enforces RPMB anti-rollback. Writing the "
+        "2019 preloader over it can brick the unit if the RPMB counter is newer. The "
+        "full backup of both boot areas has been verified; continuing because "
+        "--lidar-preloader was supplied.", flush=True)
     return lidar_verified_preloader_file(supplied)
 
 
@@ -1602,6 +1645,8 @@ def lidar_backup(chain_dir: Path | str, backup_dir: Path | str, *, timeout: floa
         "schema": LIDAR_BACKUP_SCHEMA,
         "device": {"hwcode": "0x8167", "flash_bytes": identity["flash_bytes"],
                    "boot_area_bytes": identity["boot_area_bytes"]},
+        "unit": {"gpt_disk_guid": _lidar_gpt_disk_guid(
+            (backup_dir / records["gpt"]["file"]).read_bytes())},
         "files": records,
     }
     _lidar_write_json(manifest_path, manifest)
@@ -1717,33 +1762,50 @@ def lidar_backup_and_drill(chain_dir: Path | str, backup_dir: Path | str, *,
 
 LIDAR_RESTORE_TOKEN = "restore-stock-boot-chain"
 # The restore writes these areas in this order, boot0's sector 0 last, as the
-# drill does. Boot area 2 (boot1) is never written.
-LIDAR_RESTORE_ORDER = ("gpt", "gpt_backup", "expdb", "tee1", "boot0")
+# drill does. Boot area 2 (boot1) is written only from this unit's own backup:
+# the GPT disk identifier matches the one recorded at backup time, and the
+# backup's boot1 file matches its manifest digest.
+LIDAR_RESTORE_ORDER = ("gpt", "gpt_backup", "expdb", "tee1", "boot1", "boot0")
 
 
 def lidar_restore_stock(chain_dir: Path | str, backup_dir: Path | str, *,
                         prompt=input, timeout: float = 1200) -> None:
-    """Write the verified stock backup back over GPT, expdb, tee1 and BOOT0 area 1.
+    """Write the verified stock backup back over GPT, expdb, tee1, BOOT0 and BOOT1.
 
     The backup manifest and every area's hash are checked first, and the
-    operator must type LIDAR_RESTORE_TOKEN before the first write. Each area is
-    read back and compared after it is written, and boot1 is never written.
+    operator must type LIDAR_RESTORE_TOKEN before the first write. The unit is
+    matched to the backup by the GPT disk identifier recorded at backup time;
+    boot1's own current bytes are not the identity, because restoring them is
+    the point. Each area is read back and compared after it is written.
     """
     backup_dir = require_backup_outside_checkout(backup_dir)
     chain_dir = validate_lidar_chain_tools(chain_dir)
-    records = lidar_verify_backup(backup_dir, backup_dir / LIDAR_BACKUP_MANIFEST)
+    manifest_path = backup_dir / LIDAR_BACKUP_MANIFEST
+    records = lidar_verify_backup(backup_dir, manifest_path)
+    unit = json.loads(manifest_path.read_text(encoding="utf-8"))["unit"]
     sizes = dict(LIDAR_BACKUP_SET)
     contents = {name: (backup_dir / records[name]["file"]).read_bytes()
                 for name in LIDAR_RESTORE_ORDER}
     _lidar_refuse_kaeru_expdb("expdb", contents["expdb"])
+    if hashlib.sha256(contents["boot1"]).hexdigest() != records["boot1"]["sha256"]:
+        raise InstallerError(
+            "restore boot1: the backup file does not match its manifest digest; "
+            "nothing was written")
     print("RESTORE STAGE: put the unit into MT8167 BROM download mode "
           "(hold the Action button and apply power), then keep it connected.", flush=True)
     if sys.stdin.isatty():
         input("Press Enter once the unit is in BROM... ")
     lidar_brom_identity(chain_dir)
+    # GPT sits outside both boot areas, so it survives a chain write and a
+    # zeroed area 2. Comparing it, not boot1's current bytes, proves the unit.
+    current_gpt = lidar_brom_read(chain_dir, "gpt", sizes["gpt"], timeout=timeout)
+    if _lidar_gpt_disk_guid(current_gpt) != unit["gpt_disk_guid"]:
+        raise InstallerError(
+            "restore: this unit's GPT disk identifier does not match the backup; "
+            "the backup is from a different unit. Nothing was written")
     try:
         answer = prompt(f"Type {LIDAR_RESTORE_TOKEN!r} to write the stock backup back over "
-                        "GPT, expdb, tee1 and BOOT0 area 1: ").strip()
+                        "GPT, expdb, tee1, BOOT0 area 1 and BOOT1 area 2: ").strip()
     except EOFError as error:
         raise InstallerError(
             "the restore needs an interactive terminal; nothing was written") from error
@@ -1760,13 +1822,14 @@ def lidar_restore_stock(chain_dir: Path | str, backup_dir: Path | str, *,
                     "restore boot0 body: readback does not match the backup; the chain is incomplete")
             lidar_brom_write(chain_dir, "boot0", 0, data[:LIDAR_SECTOR_BYTES], timeout=timeout)
         else:
-            lidar_brom_write(chain_dir, name, 0, data, timeout=timeout)
+            lidar_brom_write(chain_dir, name, 0, data, timeout=timeout,
+                             restore=name == "boot1")
         actual = lidar_brom_read(chain_dir, name, sizes[name], timeout=timeout)
         if actual != data:
             raise InstallerError(
                 f"restore {name}: readback does not match the backup; the chain is incomplete")
         print(f"RESTORE STAGE: {name} written and read back.", flush=True)
-    _append_log("RESTORE: stock backup written and read back (GPT, expdb, tee1, BOOT0 area 1).")
+    _append_log("RESTORE: stock backup written and read back (GPT, expdb, tee1, BOOT0 area 1, BOOT1 area 2).")
 
 
 def lidar_restore_action(state_root: Path | str, install_id: str,

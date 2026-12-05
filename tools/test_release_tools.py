@@ -1067,11 +1067,14 @@ class LidarChainBuildTests(unittest.TestCase):
         (backup / "lk_a.bin").write_bytes(b"LK")
         (backup / "tee1.bin").write_bytes(b"TEE")
         (backup / "boot0.bin").write_bytes(boot0)
+        (backup / "boot1.bin").write_bytes(b"BOOT1")
         records = {
             "lk_a": {"file": "lk_a.bin", "size": 2, "sha256": hashlib.sha256(b"LK").hexdigest()},
             "tee1": {"file": "tee1.bin", "size": 3, "sha256": hashlib.sha256(b"TEE").hexdigest()},
             "boot0": {"file": "boot0.bin", "size": len(boot0),
                       "sha256": hashlib.sha256(boot0).hexdigest()},
+            "boot1": {"file": "boot1.bin", "size": 5,
+                      "sha256": hashlib.sha256(b"BOOT1").hexdigest()},
         }
 
         def source(name, destination, *, timeout=600):
@@ -1172,6 +1175,11 @@ class LidarBackupDrillTests(unittest.TestCase):
         def __init__(self):
             self.areas = {name: bytes([index + 1]) * size
                           for index, (name, size) in enumerate(INSTALLER.LIDAR_BACKUP_SET)}
+            gpt = bytearray(self.areas["gpt"])
+            gpt[:8] = b"EFI PART"
+            struct.pack_into("<I", gpt, 12, 92)
+            gpt[56:72] = bytes(range(16))
+            self.areas["gpt"] = bytes(gpt)
             self.writes: list[tuple[str, int, int]] = []
             self.reads: list[str] = []
             self.flaky: str | None = None
@@ -1188,9 +1196,9 @@ class LidarBackupDrillTests(unittest.TestCase):
                 return bytes([data[0] ^ 0xFF]) + data[1:]
             return data[:size]
 
-        def write(self, chain_dir, name, offset, data, *, timeout=0):
-            if name in INSTALLER.LIDAR_NEVER_WRITE:
-                raise AssertionError(f"{name} must never be written")
+        def write(self, chain_dir, name, offset, data, *, timeout=0, restore=False):
+            if name in INSTALLER.LIDAR_CONDITIONAL_WRITE and not restore:
+                raise AssertionError(f"{name} must not be written here")
             area = bytearray(self.areas[name])
             area[offset:offset + len(data)] = data
             self.areas[name] = bytes(area)
@@ -1227,6 +1235,8 @@ class LidarBackupDrillTests(unittest.TestCase):
             self.assertEqual(manifest_json["device"], {
                 "hwcode": "0x8167", "flash_bytes": INSTALLER.LIDAR_FLASH_BYTES,
                 "boot_area_bytes": INSTALLER.LIDAR_BOOT_AREA_BYTES})
+            self.assertEqual(manifest_json["unit"],
+                             {"gpt_disk_guid": bytes(range(16)).hex()})
             sizes = dict(INSTALLER.LIDAR_BACKUP_SET)
             for name, record in records.items():
                 self.assertEqual(record["size"], sizes[name])
@@ -1373,14 +1383,19 @@ class LidarBackupDrillTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "boot0.bin").write_bytes(b"2023-generation")
-            records = {"boot0": {"file": "boot0.bin"}}
+            (root / "boot1.bin").write_bytes(b"unit-boot1")
+            records = {"boot0": {"file": "boot0.bin"}, "boot1": {"file": "boot1.bin"}}
             good = root / "owner-preloader.img"
             good.write_bytes(b"2019-build")
             wrong = root / "wrong.img"
             wrong.write_bytes(b"other")
+            output = io.StringIO()
             with mock.patch.object(INSTALLER, "LIDAR_PRELOADER_SHA256",
-                                   hashlib.sha256(b"2019-build").hexdigest()):
+                                   hashlib.sha256(b"2019-build").hexdigest()), \
+                 contextlib.redirect_stdout(output):
                 self.assertEqual(INSTALLER.lidar_select_preloader(root, records, good), good)
+                self.assertIn("2023 build", output.getvalue())
+                self.assertIn("RPMB anti-rollback", output.getvalue())
                 with self.assertRaisesRegex(INSTALLER.InstallerError, "is not the pinned 2019 build"):
                     INSTALLER.lidar_select_preloader(root, records, wrong)
                 with self.assertRaisesRegex(INSTALLER.InstallerError, "--lidar-preloader PATH"):
@@ -1388,8 +1403,10 @@ class LidarBackupDrillTests(unittest.TestCase):
                 (root / "boot0.bin").write_bytes(b"2019-build")
                 self.assertEqual(INSTALLER.lidar_select_preloader(root, records, None),
                                  root / "boot0.bin")
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "full backup of both boot"):
+                INSTALLER.lidar_select_preloader(root, {"boot0": {"file": "boot0.bin"}}, good)
 
-    def test_restore_needs_the_typed_token_and_writes_the_backup_back_without_boot1(self):
+    def test_restore_needs_the_typed_token_and_writes_boot1_from_the_same_unit(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             backup = root / "backup"
@@ -1411,9 +1428,93 @@ class LidarBackupDrillTests(unittest.TestCase):
                                               prompt=lambda _: INSTALLER.LIDAR_RESTORE_TOKEN)
             for name in INSTALLER.LIDAR_RESTORE_ORDER:
                 self.assertEqual(brom.areas[name], originals[name], name)
-            self.assertNotIn("boot1", {name for name, _, _ in brom.writes})
+            self.assertIn("boot1", {name for name, _, _ in brom.writes})
             boot0_offsets = [offset for name, offset, _ in brom.writes if name == "boot0"]
             self.assertEqual(boot0_offsets[-1], 0)
+
+    def test_restore_refuses_a_backup_from_a_different_unit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                stack.enter_context(mock.patch.object(INSTALLER, "require_backup_outside_checkout",
+                                                      side_effect=lambda path: Path(path)))
+                stack.enter_context(mock.patch.object(INSTALLER, "validate_lidar_chain_tools",
+                                                      side_effect=lambda path: Path(path)))
+                INSTALLER.lidar_backup(root / "chain", backup)
+                gpt = bytearray(brom.areas["gpt"])
+                gpt[56:72] = bytes(range(16, 32))
+                brom.areas["gpt"] = bytes(gpt)
+                with self.assertRaisesRegex(INSTALLER.InstallerError,
+                                            "different unit"):
+                    INSTALLER.lidar_restore_stock(
+                        root / "chain", backup,
+                        prompt=lambda _: INSTALLER.LIDAR_RESTORE_TOKEN)
+            self.assertEqual(brom.writes, [])
+
+    def test_restore_refuses_a_backup_without_a_unit_identity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                stack.enter_context(mock.patch.object(INSTALLER, "require_backup_outside_checkout",
+                                                      side_effect=lambda path: Path(path)))
+                stack.enter_context(mock.patch.object(INSTALLER, "validate_lidar_chain_tools",
+                                                      side_effect=lambda path: Path(path)))
+                INSTALLER.lidar_backup(root / "chain", backup)
+                manifest_path = backup / INSTALLER.LIDAR_BACKUP_MANIFEST
+                manifest = json.loads(manifest_path.read_text())
+                del manifest["unit"]
+                manifest_path.write_text(json.dumps(manifest))
+                with self.assertRaisesRegex(INSTALLER.InstallerError, "unit"):
+                    INSTALLER.lidar_restore_stock(
+                        root / "chain", backup,
+                        prompt=lambda _: INSTALLER.LIDAR_RESTORE_TOKEN)
+            self.assertEqual(brom.writes, [])
+
+    def test_restore_refuses_a_boot1_file_that_does_not_match_its_digest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                stack.enter_context(mock.patch.object(INSTALLER, "require_backup_outside_checkout",
+                                                      side_effect=lambda path: Path(path)))
+                stack.enter_context(mock.patch.object(INSTALLER, "validate_lidar_chain_tools",
+                                                      side_effect=lambda path: Path(path)))
+                INSTALLER.lidar_backup(root / "chain", backup)
+                boot1 = bytearray((backup / "boot1.bin").read_bytes())
+                boot1[0] ^= 0xFF
+                (backup / "boot1.bin").write_bytes(bytes(boot1))
+                with self.assertRaisesRegex(INSTALLER.InstallerError, "boot1"):
+                    INSTALLER.lidar_restore_stock(
+                        root / "chain", backup,
+                        prompt=lambda _: INSTALLER.LIDAR_RESTORE_TOKEN)
+            self.assertEqual(brom.writes, [])
+
+    def test_restore_fails_when_boot1_readback_does_not_match(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backup = root / "backup"
+            brom = self._Brom()
+            with contextlib.ExitStack() as stack:
+                self._patch(stack, brom)
+                stack.enter_context(mock.patch.object(INSTALLER, "require_backup_outside_checkout",
+                                                      side_effect=lambda path: Path(path)))
+                stack.enter_context(mock.patch.object(INSTALLER, "validate_lidar_chain_tools",
+                                                      side_effect=lambda path: Path(path)))
+                INSTALLER.lidar_backup(root / "chain", backup)
+                brom.mismatch = "boot1"
+                with self.assertRaisesRegex(INSTALLER.InstallerError,
+                                            "restore boot1: readback does not match"):
+                    INSTALLER.lidar_restore_stock(
+                        root / "chain", backup,
+                        prompt=lambda _: INSTALLER.LIDAR_RESTORE_TOKEN)
 
     def test_a_reused_backup_with_a_foreign_preloader_is_refused_before_the_drill(self):
         with tempfile.TemporaryDirectory() as temporary:
