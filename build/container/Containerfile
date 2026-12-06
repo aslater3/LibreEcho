@@ -87,6 +87,13 @@ RUN python3 -m pip install \
 RUN mkdir -p /usr/local/share/libreecho \
  && dpkg-query -W -f='${Package}\t${Version}\n' > /usr/local/share/libreecho/host-packages.txt
 
+# Records which inputs built this image, so a consumer can tell when the pinned
+# digest no longer matches them. inputs-digest.sh computes the value; a plain
+# local build that passes no --build-arg leaves the label empty. It sits after
+# the apt and Python layers so that changing it does not invalidate them.
+ARG LIBREECHO_IMAGE_INPUTS=
+LABEL org.libreecho.image.inputs="$LIBREECHO_IMAGE_INPUTS"
+
 # Rootless podman with --userns=keep-id maps the invoking user to the same
 # UID inside, so a build user matching the usual desktop UID keeps the mounted
 # work tree writable without ownership fixups. The base image already owns
