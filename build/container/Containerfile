@@ -1,24 +1,21 @@
 # Reproducible LibreEcho build host.
 #
 # This is the ubuntu-24.04 GitHub Actions runner the hosted build uses, pinned
-# by digest, with its package archive frozen at a snapshot date. Every
-# compiler, sysroot, source archive and wheel the build consumes is still
-# staged from the committed locks at build time; this image only provides the
-# host baseline that the runner image used to supply implicitly.
+# by digest, with its baseline packages installed from the ordinary Ubuntu
+# archive mirrors. Every compiler, sysroot, source archive and wheel the build
+# consumes is still staged from the committed locks at build time; this image
+# only provides the host baseline that the runner image used to supply
+# implicitly.
+#
+# The image digest is the reproducibility pin. The image records the package
+# set it resolved (host-packages.txt below), so a refresh is reviewed as a diff
+# against the copy saved next to the pin.
 #
 # The architecture is amd64 only. The ARMHF (ports.ubuntu.com) packages the
 # AirPlay sysroot downloads are fetched live by the build job itself, exactly
-# as they are on a hosted runner; snapshot.ubuntu.com does not serve ports.
+# as they are on a hosted runner.
 
 FROM docker.io/library/ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a
-
-# Fixes the archive state. snapshot.ubuntu.com resolves any timestamp to the
-# last published snapshot at or before it. It must be later than the base
-# image's publish date (2026-11-10T18:35Z): the image already carries those
-# versions and apt will not downgrade one to satisfy a dependency, so on the
-# publish day itself the snapshot predates the image and perl-base
-# 5.38.2-3.2ubuntu0.6 conflicts with the image's 0.7.
-ARG UBUNTU_SNAPSHOT=20261115T000000Z
 
 # Noble ships CPython 3.12, but the reviewed mbedTLS wheel closure is cp311 and
 # the workflow pins 3.11 through actions/setup-python. Install the same 3.11
@@ -34,38 +31,28 @@ LABEL org.opencontainers.image.title="libreecho-build" \
       org.opencontainers.image.description="Pinned LibreEcho build host (ubuntu 24.04 runner baseline)" \
       org.opencontainers.image.base.digest="sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a"
 
-# The image has no CA bundle, and apt needs one before it can use the https
-# snapshot URL. Take ca-certificates from the live archive: it is the trust
-# anchor for everything below, not a build input (the build vendors its own
-# reviewed CA bundle).
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
- && rm -rf /var/lib/apt/lists/*
-
-# Freeze the amd64 archive. The base image lists archive.ubuntu.com and
-# security.ubuntu.com; point both pockets at the snapshot. universe,
-# multiverse and backports are dropped from every stanza: every baseline
+# Keep the base image's archive.ubuntu.com and security.ubuntu.com mirrors but
+# drop universe, multiverse and backports from every stanza: every baseline
 # package lives in main/restricted, and their indexes are two thirds of the
-# 34 MB an update downloads from a single un-mirrored server.
+# 34 MB an update downloads.
 RUN set -eu; \
     for f in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list; do \
       [ -f "$f" ] || continue; \
       sed -i -E \
-        -e "s#http://(archive|security)\.ubuntu\.com/ubuntu/?#https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/#g" \
         -e 's/ universe//g' -e 's/ multiverse//g' -e 's/ noble-backports//g' \
         "$f"; \
-    done; \
-    grep -q "snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/" /etc/apt/sources.list.d/ubuntu.sources
+    done
 
-# The snapshot host is a single best-effort origin that has served 503s during
-# outages, so retry the fetches instead of failing the image build once.
+# The archive mirrors occasionally time out, so retry the fetches instead of
+# failing the image build once.
 RUN printf 'Acquire::Retries "5";\n' > /etc/apt/apt.conf.d/80-retries
 
 # The single host definition shared with the GitHub workflow.
 COPY build/ci/provision-host.sh /usr/local/bin/provision-host.sh
 RUN /usr/local/bin/provision-host.sh --install
 
-# curl is now available from the snapshot.
+# curl is now available from the baseline install, and so is ca-certificates
+# through provision-host.sh's package list.
 RUN set -eu; \
     curl -fsSL --retry 5 --retry-all-errors -o /tmp/python.tar.gz "$PYTHON_STANDALONE_URL"; \
     printf '%s  %s\n' "$PYTHON_STANDALONE_SHA256" /tmp/python.tar.gz | sha256sum -c -; \
@@ -95,8 +82,8 @@ RUN python3 -m pip install \
       --requirement /opt/libreecho/python-wheels/requirements.txt \
  && rm -rf /root/.cache/pip
 
-# What the image actually resolved, so a rebuild can be diffed against it
-# instead of trusted. Refreshing UBUNTU_SNAPSHOT is the only intended change.
+# What the image actually resolved, so a refresh can be diffed against the copy
+# saved next to the pin instead of trusted.
 RUN mkdir -p /usr/local/share/libreecho \
  && dpkg-query -W -f='${Package}\t${Version}\n' > /usr/local/share/libreecho/host-packages.txt
 
