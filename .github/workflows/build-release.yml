@@ -1017,7 +1017,7 @@ jobs:
           deb="$RUNNER_TEMP/qemu-user-static.deb"
           curl -4 -L --fail --retry 5 --retry-all-errors --connect-timeout 30 \
             --max-time 600 -o "$deb" \
-            "https://archive.ubuntu.com/ubuntu/pool/universe/q/qemu/qemu-user-static_8.2.2+ds-0ubuntu1.18_amd64.deb"
+            "https://launchpad.net/ubuntu/+archive/primary/+files/qemu-user-static_8.2.2+ds-0ubuntu1.18_amd64.deb"
           printf '%s  %s\n' \
             '5bb397f66063efa349f6fd5cb3b68cd96f29edd0994e4ba5115cf0859a716bf0' \
             "$deb" | sha256sum -c -
