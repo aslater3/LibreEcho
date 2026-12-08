@@ -2205,6 +2205,51 @@ class DonorDerivedArtifactGateTests(unittest.TestCase):
         ], text=True, capture_output=True)
         self.assertEqual(without_rules.returncode, 0, without_rules.stderr)
 
+    def test_donor_scan_skips_git_and_inspects_tar_archives(self) -> None:
+        import io
+        import tarfile
+
+        git_dir = self.root / ".git"
+        git_dir.mkdir(parents=True, exist_ok=True)
+        (git_dir / "pack.bin").write_bytes(b"\x88\x16\x88\x58" + b"\0" * 32)
+        rules = SimpleNamespace(
+            BOOT_CHAIN_SIGNATURES=(("test boot header", b"\x88\x16\x88\x58"),),
+            DONOR_MANIFEST_SCHEMA="example-donor-artifacts-v1",
+        )
+        # Scanning root skips .git/ even when rules declare the header.
+        PREPARE_RELEASE.reject_donor_derived_artifacts([self.root], rules=rules)
+
+        # A donor signature inside a .tar archive is caught.
+        sig_tar = self.root / "candidate-sig.ota.tar"
+        with tarfile.open(sig_tar, "w") as tf:
+            payload = b"\x88\x16\x88\x58" + b"\0" * 48
+            info = tarfile.TarInfo("boot/lk.bin")
+            info.size = len(payload)
+            tf.addfile(info, io.BytesIO(payload))
+        with self.assertRaises(SystemExit) as failure:
+            PREPARE_RELEASE.reject_donor_derived_artifacts([sig_tar], rules=rules)
+        self.assertIn("candidate-sig.ota.tar:boot/lk.bin", str(failure.exception))
+
+        # A donor manifest digest inside a .tar archive is also caught.
+        digest_payload = b"nested donor kaeru bytes"
+        manifest = self.root / "donor-artifacts.json"
+        manifest.write_text(json.dumps({
+            "schema": "example-donor-artifacts-v1",
+            "artifacts": [{
+                "name": "kaeru.bin",
+                "sha256": hashlib.sha256(digest_payload).hexdigest(),
+            }],
+        }))
+        dig_tar = self.root / "candidate-digest.ota.tar"
+        with tarfile.open(dig_tar, "w") as tf:
+            info = tarfile.TarInfo("payload/kaeru.bin")
+            info.size = len(digest_payload)
+            tf.addfile(info, io.BytesIO(digest_payload))
+        with self.assertRaises(SystemExit) as failure:
+            PREPARE_RELEASE.reject_donor_derived_artifacts(
+                [dig_tar], manifest, rules=rules)
+        self.assertIn("candidate-digest.ota.tar:payload/kaeru.bin", str(failure.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
