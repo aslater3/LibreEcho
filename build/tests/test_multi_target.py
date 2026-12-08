@@ -25,8 +25,10 @@ ROOT = Path(__file__).resolve().parents[2]
 LEGACY_GENERATOR_COMMIT = 'c48fe070f38bd2c974257656961918254848758b'
 CI = ROOT / 'build/ci'
 sys.path.insert(0, str(CI))
-from target_registry import (KNOWN_TARGETS, asset_prefix, contract_target, descriptor_sha256,
-    load_target, parse_targets, platform_target_args, target_from_product, validate_descriptor)
+from target_registry import (KNOWN_TARGETS, accepted_targets, asset_prefix, contract_target, descriptor_sha256,
+    hardware_accepted, load_target, parse_targets, platform_target_args, require_shared_kernel,
+    target_from_product, validate_descriptor, verification_contract)
+import target_registry
 from ota_v2_product import ContractError, validate_control_tar, validate_plan, validate_inventory, validate_stable_publisher
 from release_route import route
 from combined_release import assert_parity
@@ -56,6 +58,10 @@ def read_kv(path):
 
 def write_kv(path, data):
     path.write_text(''.join(f'{key}={value}\n' for key, value in data.items()))
+
+# Radar and Biscuit share kernel, userspace and payloads; their parity
+# assertions must not spread to targets with a different SoC or kernel arch.
+PARITY_TARGETS = ('radar_puffin', 'biscuit')
 
 
 def bind_target(run, target, channel, key=None):
@@ -97,22 +103,94 @@ def prepare(script, artifact, output, product=None, extra=()):
     return subprocess.run(cmd + list(extra), capture_output=True, text=True, timeout=180)
 
 
+# Radar DTB make targets: the bare file name before Linux 6.18, mediatek/ with it.
+RADAR_DTB_MAKE_TARGETS = ('libreecho-radar-puffin.dtb', 'mediatek/libreecho-radar-puffin.dtb')
+
 class DescriptorTests(unittest.TestCase):
     def test_valid_descriptors_and_canonical_digest(self):
         for target in KNOWN_TARGETS:
             data = load_target(target)
             self.assertEqual(data['target_id'], target)
             self.assertEqual(descriptor_sha256(target), hashlib.sha256(json.dumps(data, sort_keys=True, separators=(',', ':')).encode()).hexdigest())
-        radar, biscuit = map(load_target, KNOWN_TARGETS)
+        radar, biscuit = map(load_target, PARITY_TARGETS)
         for field in ('kernel', 'soc', 'arch', 'features', 'layout_profiles'):
             self.assertEqual(radar[field], biscuit[field])
         # Operator decision (0.14.0): both targets are hardware-accepted.
         self.assertIs(radar['hardware_accepted'], True)
         self.assertIs(biscuit['hardware_accepted'], True)
 
+    def test_kernel_dtb_make_target_and_run_file_name(self):
+        # Linux 6.18 builds the ARM DTB from arch/arm/boot/dts/mediatek/. The
+        # descriptor names that make target; runs, image packaging and the
+        # combined-release parity list use only the bare file name.
+        for target in KNOWN_TARGETS:
+            self.assertEqual(load_target(target)['kernel']['dtb'], 'mediatek/libreecho-radar-puffin.dtb')
+        build = (ROOT / 'build/build.sh').read_text()
+        self.assertIn('"$KERNEL_IMAGE_NAME" "$KERNEL_DTB_TARGET"', build)
+        self.assertIn('KERNEL_DTB="$KERNEL_OUT/$KERNEL_DTS_SUBDIR/$KERNEL_DTB_NAME"', build)
+        self.assertEqual(build.count('KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"'), 2)
+        self.assertIn('cp -- "$KERNEL_DTB" "$RUN/$KERNEL_DTB_FILE"', build)
+        self.assertIn('IMAGE_DTB="$RUN/$KERNEL_DTB_FILE"', build)
+        self.assertNotIn('"$RUN/$KERNEL_DTB_NAME"', build)
+        source = (CI / 'combined_release.py').read_text()
+        # The run file name is derived from each descriptor's DTB, not hard-coded.
+        self.assertIn('descriptor["kernel"]["dtb"].rsplit("/", 1)[-1]', source)
+        shell = subprocess.run(['bash', '-c', 'KERNEL_DTB_NAME=mediatek/libreecho-radar-puffin.dtb; '
+                                'KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"; printf %s "$KERNEL_DTB_FILE"'],
+                               capture_output=True, text=True, timeout=10)
+        self.assertEqual(shell.stdout, 'libreecho-radar-puffin.dtb')
+
     def test_unknown_or_duplicate_targets_refused(self):
         for value in ('unknown', '', 'radar_puffin,radar_puffin', 'radar_puffin, biscuit', 'radar_puffin,../biscuit'):
             with self.subTest(value=value), self.assertRaises(ValueError): parse_targets(value)
+
+    def test_target_set_must_share_one_kernel_build(self):
+        script = CI / 'validate-targets.py'
+
+        def run(*targets, shell=False):
+            return subprocess.run([sys.executable, str(script), '--targets', ','.join(targets)] + (['--shell'] if shell else []),
+                                  capture_output=True, text=True, timeout=120)
+
+        for targets in (('radar_puffin', 'biscuit'), ('biscuit',), ('radar_puffin',)):
+            with self.subTest(targets=targets):
+                result = run(*targets)
+                self.assertEqual(result.returncode, 0, result.stderr)
+        shared = run('radar_puffin', 'biscuit')
+        self.assertEqual([json.loads(line)['board'] for line in shared.stdout.splitlines()],
+                         ['radar_puffin', 'biscuit'])
+        for target in KNOWN_TARGETS:
+            with self.subTest(shell=target):
+                values = dict(line.split('=', 1) for line in run(target, shell=True).stdout.splitlines())
+                # The DTB make target is whatever the descriptor names: the bare file
+                # before the Linux 6.18 kernel, mediatek/<file> with it (#399).
+                self.assertEqual((values['KERNEL_ARCH'], values['KERNEL_DEFCONFIG'], values['KERNEL_DTB_NAME']),
+                                 ('arm', 'mt8163_arm32_defconfig', load_target(target)['kernel']['dtb']))
+                self.assertIn(values['KERNEL_DTB_NAME'], RADAR_DTB_MAKE_TARGETS)
+                # Kernel requirements a target adds live only in its descriptor.
+                self.assertEqual(values['KERNEL_REQUIRED_CONFIG'], '()')
+        for targets in (['radar_puffin'], ['biscuit', 'radar_puffin']):
+            with self.subTest(targets=targets): require_shared_kernel(targets)
+        # No registered target has a different kernel yet: give biscuit one.
+        real = target_registry.kernel_build_identity
+        other = ('arm64', 'other_arm64_defconfig', 'other.dtb')
+        with mock.patch.object(target_registry, 'kernel_build_identity',
+                               side_effect=lambda t: other if t == 'biscuit' else real(t)):
+            with self.assertRaises(ValueError) as caught: require_shared_kernel(['radar_puffin', 'biscuit'])
+            message = str(caught.exception)
+            self.assertIn('target set spans different kernel builds', message)
+            for text in ('radar_puffin', 'biscuit', 'arch', 'kernel.defconfig', 'kernel.dtb'):
+                self.assertIn(text, message)
+            require_shared_kernel(['biscuit'])
+
+    def test_verification_contract_comes_from_the_descriptor(self):
+        for target in KNOWN_TARGETS:
+            self.assertEqual(verification_contract(target),
+                             target_registry.LEGACY_VERIFICATION_CONTRACT)
+        descriptor = load_target('radar_puffin')
+        descriptor['platform']['verification_contract'] = 'mt8167_recovery_image_contract=PASS'
+        with mock.patch.object(target_registry, 'load_target', return_value=descriptor):
+            self.assertEqual(verification_contract('radar_puffin'),
+                             'mt8167_recovery_image_contract=PASS')
 
     def test_bad_descriptor_fields_fail_closed(self):
         radar = load_target()
@@ -149,6 +227,26 @@ class DescriptorTests(unittest.TestCase):
             tool.write_text("print('usage: --target ID --target-descriptor-sha256 HASH')\n")
             for target in KNOWN_TARGETS:
                 self.assertEqual(platform_target_args(tool, target, descriptor_sha256(target)), ['--target', target, '--target-descriptor-sha256', descriptor_sha256(target)])
+
+    def test_radar_and_biscuit_descriptor_digests_unchanged(self):
+        # The generalised schema must not change the Radar/Biscuit descriptors.
+        # The Linux 6.18 kernel (#399) legitimately moves kernel.dtb to
+        # mediatek/libreecho-radar-puffin.dtb; pin the digests for each of the
+        # two DTB paths so this holds whichever of #396/#399 merges first.
+        expected = {
+            'libreecho-radar-puffin.dtb': {
+                'radar_puffin': 'b9e8c5a78178f697634aa3a705ef52efe9f039a162413e289d3e85df3a5b39ab',
+                'biscuit': '7c58bec0e9f09652d7ff7ce587c0eb58ee3bd5a22b320ff127f3f85c1690c454'},
+            'mediatek/libreecho-radar-puffin.dtb': {
+                'radar_puffin': 'd3c504f2ffadd6015de06a88725b9288f96adc26fbc136fffd581cd03f6b34f5',
+                'biscuit': '7edf76eaddbf4b30ffe95e4d4b4ffe2bbdf4b28e82920c042b977cba7e34803e'},
+        }
+        self.assertEqual(set(expected), set(RADAR_DTB_MAKE_TARGETS))
+        for target in ('radar_puffin', 'biscuit'):
+            with self.subTest(target=target):
+                dtb = load_target(target)['kernel']['dtb']
+                self.assertIn(dtb, expected)
+                self.assertEqual(descriptor_sha256(target), expected[dtb][target])
 
     def test_installer_embedded_mapping_matches_descriptors(self):
         expected = {t: {k: load_target(t)[k] for k in ('release_slug', 'fastboot_products')} for t in KNOWN_TARGETS}
@@ -229,9 +327,22 @@ class DescriptorTests(unittest.TestCase):
                    'release_tag': 'radar-puffin-v0.14.0', 'release_notes': 'release/radar-puffin-v0.14.0.md'}
         request.update(ssh_enabled='disabled')
         original = route(request, 'release/0.14.0', 'workflow_dispatch')
-        for targets in (['radar_puffin'], ['biscuit'], list(KNOWN_TARGETS)):
+        for targets in (['radar_puffin'], ['biscuit'], list(PARITY_TARGETS)):
             self.assertEqual(route({**request, 'targets': targets}, 'release/0.14.0', 'workflow_dispatch'), original)
         with self.assertRaises(ValueError): route({**request, 'targets': ['biscuit'], 'board': 'radar_puffin'}, 'release/0.14.0', 'workflow_dispatch')
+
+    def test_stable_release_requires_hardware_accepted_targets(self):
+        self.assertEqual(accepted_targets(), KNOWN_TARGETS)
+        request = {'schema': 'libreecho-release-request-v1', 'purpose': 'prd', 'publish': True, 'channel': 'stable', 'version': '0.14.0',
+                   'release_tag': 'radar-puffin-v0.14.0', 'release_notes': 'release/radar-puffin-v0.14.0.md', 'ssh_enabled': 'disabled'}
+        accepted = lambda target: target != 'biscuit'
+        with mock.patch.object(target_registry, 'hardware_accepted', side_effect=accepted):
+            self.assertEqual(accepted_targets(), ('radar_puffin',))
+        with mock.patch('release_route.hardware_accepted', side_effect=accepted):
+            route({**request, 'targets': ['radar_puffin']}, 'release/0.14.0', 'workflow_dispatch')
+            for targets in (['biscuit'], list(PARITY_TARGETS)):
+                with self.subTest(targets=targets), self.assertRaisesRegex(ValueError, 'hardware-accepted'):
+                    route({**request, 'targets': targets}, 'release/0.14.0', 'workflow_dispatch')
 
 
 class ReleaseTests(unittest.TestCase):
@@ -239,16 +350,16 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             artifact = root / 'combined'; artifact.mkdir()
-            for target in KNOWN_TARGETS:
+            for target in PARITY_TARGETS:
                 run, _ = dev_fixture(root / target)
                 bind_target(run, target, 'dev')
                 shutil.move(str(run), artifact / target)
-            (artifact / 'release-request.json').write_text(json.dumps({'targets': list(KNOWN_TARGETS)}))
+            (artifact / 'release-request.json').write_text(json.dumps({'targets': list(PARITY_TARGETS)}))
             result = prepare(CI / 'prepare-dev-release.py', artifact, root / 'out')
             self.assertEqual(result.returncode, 0, result.stderr)
             tag = dict(l.split('=', 1) for l in result.stdout.splitlines() if '=' in l)['release_tag']
             self.assertTrue(tag.startswith('radar-puffin-build-'))
-            for target in KNOWN_TARGETS:
+            for target in PARITY_TARGETS:
                 prefix = asset_prefix(tag, target)
                 data = json.loads((root / 'out' / (prefix + '-build.json')).read_text())
                 self.assertEqual((data['board'], data['target_descriptor_sha256']), (target, descriptor_sha256(target)))
@@ -259,13 +370,13 @@ class ReleaseTests(unittest.TestCase):
     def stable_combined(self, root):
         artifact = root / 'combined'; artifact.mkdir()
         signing = SigningKey.generate()
-        for target in KNOWN_TARGETS:
+        for target in PARITY_TARGETS:
             single, product = stable_fixture(root / target)
             run = single / 'run'
             (run / 'release-request.json').unlink()
             bind_target(run, target, 'stable', signing)
             shutil.move(str(run), artifact / target)
-        (artifact / 'release-request.json').write_text(json.dumps({'schema': 'libreecho-release-request-v1', 'targets': list(KNOWN_TARGETS),
+        (artifact / 'release-request.json').write_text(json.dumps({'schema': 'libreecho-release-request-v1', 'targets': list(PARITY_TARGETS),
             'channel': 'stable', 'version': '0.14.0', 'release_tag': 'radar-puffin-v0.14.0', 'release_notes': 'release/radar-puffin-v0.14.0.md'}))
         result = prepare(CI / 'prepare-stable-release.py', artifact, root / 'out', product)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -275,7 +386,7 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             _, out = self.stable_combined(Path(tmp))
             self.assertEqual(validate_stable_publisher(out, 'radar-puffin-v0.14.0'), {p.name for p in out.iterdir()})
-            for target in KNOWN_TARGETS:
+            for target in PARITY_TARGETS:
                 prefix = asset_prefix('radar-puffin-v0.14.0', target)
                 self.assertEqual(json.loads((out / (prefix + '-build.json')).read_text())['board'], target)
                 self.assertTrue((out / f'libreecho-{load_target(target)["release_slug"]}-stable.ota.tar').is_file())
@@ -297,7 +408,7 @@ class ReleaseTests(unittest.TestCase):
     def test_parity_gate_refuses_different_shared_feature_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            runs = {t: dev_fixture(root / t)[0] for t in KNOWN_TARGETS}
+            runs = {t: dev_fixture(root / t)[0] for t in PARITY_TARGETS}
             for target, run in runs.items(): bind_target(run, target, 'dev')
             assert_parity(runs)
             (runs['biscuit'] / 'features/tts.squashfs').write_bytes(b'different')
@@ -379,26 +490,26 @@ class ReleaseTests(unittest.TestCase):
                 (dest / ('libreecho-' + slug + '-install.zip')).write_bytes(('test-zip-' + target).encode())
                 (dest / ('libreecho-' + slug + '-bundle.manifest')).write_text('target=' + target + '\ndevice=' + target + '\nfastboot_products=' + ','.join(load_target(target)['fastboot_products']) + '\n')
             gate = mock.MagicMock()
-            gate.TARGETS = {target: load_target(target)['release_slug'] for target in KNOWN_TARGETS}
+            gate.TARGETS = {target: load_target(target)['release_slug'] for target in PARITY_TARGETS}
             with mock.patch.object(TWRP, 'platform_target_args', side_effect=lambda tool, target: ['--target', target]), \
                  mock.patch.object(TWRP.subprocess, 'run', side_effect=run), \
                  mock.patch.object(TWRP.importlib.util, 'find_spec', return_value=object()), \
                  mock.patch.dict(sys.modules, {'release_completeness': gate}):
                 count = TWRP.build_installs(out, artifact)
             self.assertEqual(gate.check_assets.call_count, 2)
-            self.assertEqual({call.kwargs['target'] for call in gate.check_assets.call_args_list}, set(KNOWN_TARGETS))
-            self.assertEqual(set(calls), set(KNOWN_TARGETS))
+            self.assertEqual({call.kwargs['target'] for call in gate.check_assets.call_args_list}, set(PARITY_TARGETS))
+            self.assertEqual(set(calls), set(PARITY_TARGETS))
             self.assertEqual(count, len(list(out.iterdir())))
             for name, alias in [('libreecho-radar-puffin-install.zip', 'libreecho-install.zip'), ('libreecho-radar-puffin-bundle.manifest', 'bundle.manifest')]:
                 self.assertEqual((out / name).read_bytes(), (out / alias).read_bytes())
-            for target in KNOWN_TARGETS:
+            for target in PARITY_TARGETS:
                 self.assertTrue((out / f'libreecho-radar-puffin-v0.14.0-{load_target(target)["release_slug"]}-TWRPINSTALL-SHA256SUMS').is_file())
             validate_stable_publisher(out, 'radar-puffin-v0.14.0')
 
 
 class SigningTests(unittest.TestCase):
     def test_plan_inventory_and_signed_control_bind_both_targets(self):
-        for target in KNOWN_TARGETS:
+        for target in PARITY_TARGETS:
             with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 plan, inventory, assets, boot, key = v2_fixture(root)
@@ -423,11 +534,11 @@ class SigningTests(unittest.TestCase):
                     validate_control_tar(bundle, root / 'public.hex', 'v2', '0.14.0', feature_plan=plan, feature_inventory=inventory,
                         feature_asset_dir=assets, boot_path=boot, expected_channel='stable', expected_target=target,
                         expected_key_sha256=sha(root / 'public.hex'))
-                with self.assertRaises(ContractError): validate_control_tar(bundle, root / 'public.hex', 'v2', '0.14.0', expected_target=next(t for t in KNOWN_TARGETS if t != target))
+                with self.assertRaises(ContractError): validate_control_tar(bundle, root / 'public.hex', 'v2', '0.14.0', expected_target=next(t for t in PARITY_TARGETS if t != target))
 
     def test_real_handoff_creation_and_target_mismatch_refusal(self):
         platform = Path(os.environ.get('LIBREECHO_PLATFORM_SRC', str(ROOT.parent / 'platform')))
-        for target in KNOWN_TARGETS:
+        for target in PARITY_TARGETS:
             with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
                 run = Path(tmp)
                 plan, inventory, assets, boot, key = v2_fixture(run)
@@ -454,14 +565,14 @@ class SigningTests(unittest.TestCase):
                 self.assertEqual(data['board'], target)
                 self.assertEqual(data['target_descriptor_sha256'], descriptor_sha256(target))
                 self.assertTrue(any(r['name'] == target + '.json' for r in data['product_runtime']['product_tools']))
-                data['board'] = next(t for t in KNOWN_TARGETS if t != target)
+                data['board'] = next(t for t in PARITY_TARGETS if t != target)
                 data['target_descriptor_sha256'] = descriptor_sha256(data['board'])
                 handoff.write_text(json.dumps(data))
                 with self.assertRaisesRegex(HandoffError, 'baseline target mismatch'): validate_handoff(handoff)
 
     def test_signer_argument_vector_contains_selected_target(self):
         with mock.patch('sign_ota_candidate.platform_target_args', side_effect=lambda tool, target: ['--target', target]), mock.patch('sign_ota_candidate.subprocess.run') as run:
-            for target in KNOWN_TARGETS:
+            for target in PARITY_TARGETS:
                 command = invoke_platform_signer(Path('fixture.py'), boot_image=Path('boot'), build_manifest=Path('manifest'), signing_key=Path('key'),
                     public_key=Path('public'), output=Path('out'), plan=Path('plan'), release='0.14.0', update_channel='dev', target=target)
                 self.assertEqual(command[-2:], ['--target', target])

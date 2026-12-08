@@ -52,6 +52,10 @@ on:
         description: Target-state version (defaults to release branch version)
         required: false
         type: string
+      validated_dev_build:
+        description: Stable only. Tag of the dev build that passed hardware validation; the stable build ships its payloads and must match its boot image
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -72,6 +76,7 @@ jobs:
       linux_sha: ${{ steps.resolve.outputs.linux_sha }}
       ui_sha: ${{ steps.resolve.outputs.ui_sha }}
       source_set_id: ${{ steps.resolve.outputs.source_set_id }}
+      build_families: ${{ steps.families.outputs.build_families }}
       purpose: ${{ steps.resolve.outputs.purpose }}
       channel: ${{ steps.resolve.outputs.channel }}
       release_version: ${{ steps.resolve.outputs.release_version }}
@@ -81,9 +86,31 @@ jobs:
       signing_mode: ${{ steps.resolve.outputs.signing_mode }}
       ota_format: ${{ steps.resolve.outputs.ota_format }}
       ota_release: ${{ steps.resolve.outputs.ota_release }}
+      validated_dev_build: ${{ steps.resolve.outputs.validated_dev_build }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: {fetch-depth: 1, persist-credentials: false}
+      - name: Select build families
+        id: families
+        env:
+          TARGETS_INPUT: ${{ inputs.targets || 'radar_puffin' }}
+        run: |
+          set -euo pipefail
+          # One matrix leg per build family selected by the target list. A
+          # family without a selected target is not in the matrix at all.
+          # mt8163-arm32 keeps the unsuffixed artifact and cache names.
+          python3 build/ci/validate-targets.py --targets "$TARGETS_INPUT" --families \
+            | python3 -c '
+          import json, sys
+          families = json.load(sys.stdin)["families"]
+          include = []
+          for family, targets in families.items():
+              suffix = "" if family == "mt8163-arm32" else "-" + family
+              include.append({"family": family, "targets": ",".join(targets),
+                              "artifact_suffix": suffix, "cache_infix": suffix})
+          print("build_families=" + json.dumps({"include": include}, separators=(",", ":")))
+          ' >> "$GITHUB_OUTPUT"
+
       - id: resolve
         env:
           PRODUCT_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
@@ -94,6 +121,7 @@ jobs:
           SSH_ENABLED_INPUT: ${{ inputs.ssh_enabled || 'disabled' }}
           OTA_FORMAT_INPUT: ${{ inputs.ota_format || 'v3' }}
           OTA_RELEASE_INPUT: ${{ inputs.ota_release || inputs.release_version || '' }}
+          VALIDATED_DEV_BUILD: ${{ inputs.validated_dev_build || '' }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
@@ -164,6 +192,10 @@ jobs:
               [[ "$release_notes_title" == "# LibreEcho radar-puffin v${RELEASE_VERSION}" ]] || {
                 echo "ERROR: stable release-notes title must match the requested version" >&2; exit 1;
               }
+              # Stable ships what was hardware tested: name the validated dev build.
+              [[ "$VALIDATED_DEV_BUILD" =~ ^(radar-puffin|libreecho)-build-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16}$ ]] || {
+                echo "ERROR: stable builds require validated_dev_build (the hardware-validated dev build tag)" >&2; exit 1;
+              }
               ;;
             *) echo "ERROR: unsupported build purpose: $PURPOSE" >&2; exit 1 ;;
           esac
@@ -204,6 +236,14 @@ jobs:
               linux_ref="$GITHUB_HEAD_REF"
               ui_ref="$GITHUB_HEAD_REF"
             elif [[ "$PR_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" &&
+                    "$GITHUB_BASE_REF" == release/0.15.0 &&
+                    "$GITHUB_HEAD_REF" == feature/linux-6.18-0.15 ]]; then
+              # Linux 6.18 move (#394): the Product half must land together
+              # with LibreEcho-Linux#20 on the same branch name, so build the
+              # PR against that Linux candidate. Platform and UI stay on the
+              # release branch.
+              linux_ref="$GITHUB_HEAD_REF"
+            elif [[ "$PR_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" &&
                     "$GITHUB_HEAD_REF" == feature/*-product ]]; then
               candidate_stem="${GITHUB_HEAD_REF%-product}"
               platform_ref="${candidate_stem}-platform"
@@ -239,6 +279,10 @@ jobs:
           fi
           printf 'release_version=%s\nrelease_notes=%s\n' "$RELEASE_VERSION" "$RELEASE_NOTES" >> "$GITHUB_OUTPUT"
           printf 'ssh_enabled=%s\n' "$SSH_ENABLED" >> "$GITHUB_OUTPUT"
+          if [[ "$PURPOSE" != prd && -n "$VALIDATED_DEV_BUILD" ]]; then
+            echo "ERROR: validated_dev_build is only valid for prd dispatches" >&2; exit 1
+          fi
+          printf 'validated_dev_build=%s\n' "$VALIDATED_DEV_BUILD" >> "$GITHUB_OUTPUT"
           printf 'purpose=%s\n' "$PURPOSE" >> "$GITHUB_OUTPUT"
           printf 'signing_mode=%s\n' "$SIGNING_MODE" >> "$GITHUB_OUTPUT"
           if [[ "$RELEASE_CHANNEL" == stable ]]; then
@@ -250,7 +294,6 @@ jobs:
             [[ "$GITHUB_EVENT_NAME" != schedule ]] || kind=nightly
             printf 'release_tag=radar-puffin-%s-%s-%s-%s\n' "$kind" "${PRODUCT_SHA:0:7}" "$source_id" "$build_id" >> "$GITHUB_OUTPUT"
           fi
-
   contract-checks:
     name: Product pipeline contract checks
     needs: resolve-and-preflight
@@ -321,6 +364,7 @@ jobs:
             build.tests.test_generate_release_notes \
             build.tests.test_resolve_source_set \
             build.tests.test_release_candidate_selection \
+            build.tests.test_promotion_parity \
             tools.test_shared_mdns_packages \
             tools.test_build_release_workflow \
             tools.test_fastbrick_gate \
@@ -356,9 +400,29 @@ jobs:
             !${{ runner.temp }}/public-deps/neural
             !${{ runner.temp }}/public-deps/airplay-sysroot
           key: libreecho-public-deps-v1-${{ runner.os }}-${{ hashFiles('build/inputs/public-inputs.json') }}
+      - name: Check out pinned Platform patch inventory
+        if: steps.restore-deps.outputs.cache-hit != 'true'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: aslater3/LibreEcho-Platform
+          ref: ${{ needs.resolve-and-preflight.outputs.platform_sha }}
+          path: platform-source
+          fetch-depth: 1
+          persist-credentials: false
       - name: Fetch public input inventory
         if: steps.restore-deps.outputs.cache-hit != 'true'
-        run: python3 build/ci/fetch-public-deps.py build/inputs/public-inputs.json --allow-generated --output "$RUNNER_TEMP/public-deps"
+        run: |
+          set -euo pipefail
+          # The inventory declares a Platform-owned patch transform, so the
+          # whole-inventory fetch authenticates it from the Platform checkout
+          # pinned to the resolved platform_sha (never a mutable ref).
+          platform_sendspin="$GITHUB_WORKSPACE/platform-source/tools/mt8163-arm32/sendspin"
+          test -f "$platform_sendspin/SOURCE.lock"
+          test -d "$platform_sendspin/patches"
+          python3 build/ci/fetch-public-deps.py build/inputs/public-inputs.json \
+            --allow-generated --output "$RUNNER_TEMP/public-deps" \
+            --source-lock "$platform_sendspin/SOURCE.lock" \
+            --patch-dir "$platform_sendspin/patches"
       - name: Save fetched public inputs cache
         if: success() && steps.restore-deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
@@ -395,8 +459,28 @@ jobs:
             libasound2-dev:armhf libasound2-data avahi-daemon:armhf \
             libavahi-client-dev:armhf libavahi-common-dev:armhf \
             libdbus-1-dev:armhf dbus-daemon:armhf
+          # The cross compilers are amd64 packages.  Resolve them from a fresh
+          # index of our own: the runner image's index goes stale, and a
+          # superseded version is no longer served (404).  The package cache
+          # (pkgcache.bin) also goes under host_root, so apt never touches the
+          # root-owned /var/cache/apt.
+          host_root="$RUNNER_TEMP/host-apt"
+          mkdir -p "$host_root/lists/partial" "$host_root/cache"
+          printf '%s\n' \
+            'deb [arch=amd64] http://archive.ubuntu.com/ubuntu noble main universe' \
+            'deb [arch=amd64] http://archive.ubuntu.com/ubuntu noble-updates main universe' \
+            'deb [arch=amd64] http://security.ubuntu.com/ubuntu noble-security main universe' \
+            > "$RUNNER_TEMP/host.sources.list"
+          host_opts=(
+            -o Dir::Etc::sourcelist="$RUNNER_TEMP/host.sources.list"
+            -o Dir::Etc::sourceparts=-
+            -o Dir::State::lists="$host_root/lists"
+            -o Dir::Cache="$host_root/cache"
+            -o APT::Architecture=amd64
+          )
+          apt-get "${host_opts[@]}" update
           cd "$RUNNER_TEMP"
-          apt-get download \
+          apt-get download "${host_opts[@]}" \
             gcc-13-arm-linux-gnueabihf-base gcc-13-cross-base \
             cpp-13-arm-linux-gnueabihf gcc-13-arm-linux-gnueabihf \
             g++-13-arm-linux-gnueabihf libgcc-13-dev-armhf-cross \
@@ -579,8 +663,14 @@ jobs:
           if-no-files-found: error
 
 
-  build-image:
+  build-family:
+    name: build-family (${{ matrix.family }})
     needs: [resolve-and-preflight, prepare-public-inputs, contract-checks]
+    # Each family is an independent leg: a failed family never cancels or
+    # blocks the other family's artifacts.
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve-and-preflight.outputs.build_families) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     environment:
@@ -1092,19 +1182,72 @@ jobs:
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: ${{ runner.temp }}/component-cache
-          key: libreecho-components-v6-${{ runner.os }}-${{ needs.resolve-and-preflight.outputs.source_set_id }}-${{ hashFiles('build/build.sh', 'build/component-cache.py', 'build/ci/build-public-neural-deps.sh', 'build/inputs/public-inputs.json') }}
+          key: libreecho-components-v6${{ matrix.cache_infix }}-${{ runner.os }}-${{ needs.resolve-and-preflight.outputs.source_set_id }}-${{ hashFiles('build/build.sh', 'build/component-cache.py', 'build/ci/build-public-neural-deps.sh', 'build/inputs/public-inputs.json') }}
           restore-keys: |
-            libreecho-components-v6-${{ runner.os }}-
+            libreecho-components-v6${{ matrix.cache_infix }}-${{ runner.os }}-
 
       # --- Layer 5: kernel object tree. Keyed by the exact locked kernel  ---
       # --- SHA plus the compiler and defconfig bytes: identical inputs    ---
       # --- restore the full object tree and make finishes in seconds.     ---
+      # The aarch64 kernel cross is an arm64-leg input only. It is fetched
+      # from its authenticated lock, never from the runner's apt state, and
+      # every userspace binary stays on the ARMHF cross above.
+      - name: Run aarch64 toolchain contract tests
+        if: matrix.family == 'mt8167-arm64'
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python -B -m unittest -v build.tests.test_aarch64_toolchain
+      - name: Restore pinned aarch64 kernel cross cache
+        id: restore-aarch64
+        if: matrix.family == 'mt8167-arm64'
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            ${{ runner.temp }}/aarch64-root
+            ${{ runner.temp }}/aarch64-debs
+          key: libreecho-aarch64-cross-v1-${{ runner.os }}-${{ hashFiles('build/inputs/aarch64-cross-toolchain.lock.json') }}
+      - name: Fetch and stage pinned aarch64 kernel cross
+        if: matrix.family == 'mt8167-arm64' && steps.restore-aarch64.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          python3 build/ci/aarch64_toolchain.py fetch \
+            --lock build/inputs/aarch64-cross-toolchain.lock.json \
+            --archives "$RUNNER_TEMP/aarch64-debs"
+          python3 build/ci/aarch64_toolchain.py stage \
+            --lock build/inputs/aarch64-cross-toolchain.lock.json \
+            --archives "$RUNNER_TEMP/aarch64-debs" \
+            --prefix "$RUNNER_TEMP/aarch64-root"
+      - name: Verify pinned aarch64 kernel cross
+        id: aarch64-pkg
+        if: matrix.family == 'mt8167-arm64'
+        run: |
+          set -euo pipefail
+          # Runs on cold and restored paths: a cache hit is re-derived from the
+          # cached archives and checked against the receipt before use.
+          python3 build/ci/aarch64_toolchain.py verify \
+            --lock build/inputs/aarch64-cross-toolchain.lock.json \
+            --archives "$RUNNER_TEMP/aarch64-debs" \
+            --prefix "$RUNNER_TEMP/aarch64-root"
+          printf 'aarch64_root_digest=%s\n' \
+            "$(sha256sum "$RUNNER_TEMP/aarch64-root/.libreecho-aarch64-toolchain-receipt.json" | awk '{print $1}')" \
+            >> "$GITHUB_OUTPUT"
+          # build.sh selects its kernel cross from this variable on arm64 only.
+          printf 'LIBREECHO_AARCH64_CROSS=%s\n' "$RUNNER_TEMP/aarch64-root/usr/bin/aarch64-linux-gnu-" >> "$GITHUB_ENV"
+      - name: Save pinned aarch64 kernel cross cache
+        if: success() && matrix.family == 'mt8167-arm64' && steps.restore-aarch64.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            ${{ runner.temp }}/aarch64-root
+            ${{ runner.temp }}/aarch64-debs
+          key: libreecho-aarch64-cross-v1-${{ runner.os }}-${{ hashFiles('build/inputs/aarch64-cross-toolchain.lock.json') }}
       - name: Validate selected targets before cache restoration
         env:
-          LIBREECHO_TARGETS: ${{ inputs.targets || 'radar_puffin' }}
+          LIBREECHO_TARGETS: ${{ matrix.targets }}
         run: python3 build/ci/validate-targets.py --targets "$LIBREECHO_TARGETS"
       - name: Compute kernel cache key
         id: kernel-key
+        if: matrix.family == 'mt8163-arm32'
         run: |
           set -euo pipefail
           compiler_sha="$(sha256sum "$RUNNER_TEMP/armhf-root/usr/bin/arm-linux-gnueabihf-gcc-13" | awk '{print $1}')"
@@ -1114,12 +1257,30 @@ jobs:
             "$(sha256sum sources/linux/arch/arm/configs/mt8163_arm32_defconfig | awk '{print $1}')" \
             "${{ needs.prepare-public-inputs.outputs.armhf_root_digest }}-${{ hashFiles('release/targets/*.json') }}" \
             >> "$GITHUB_OUTPUT"
+      - name: Compute aarch64 kernel cache key
+        id: kernel-key-aarch64
+        if: matrix.family == 'mt8167-arm64'
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          set -euo pipefail
+          eval "$(python3 build/ci/validate-targets.py --targets "${TARGETS%%,*}" --shell)"
+          [[ "$KERNEL_ARCH" == arm64 ]] || { echo "ERROR: arm64 leg selected a $KERNEL_ARCH kernel" >&2; exit 1; }
+          compiler_sha="$(sha256sum "$RUNNER_TEMP/aarch64-root/usr/bin/aarch64-linux-gnu-gcc-13" | awk '{print $1}')"
+          printf 'kernel_key=libreecho-kernel-out-v3-%s-%s-%s-%s-%s-%s\n' \
+            "${{ matrix.family }}" \
+            "${{ needs.resolve-and-preflight.outputs.linux_sha }}" \
+            "$compiler_sha" \
+            "$(sha256sum "sources/linux/arch/arm64/configs/$KERNEL_DEFCONFIG" | awk '{print $1}')" \
+            "${{ steps.aarch64-pkg.outputs.aarch64_root_digest }}" \
+            "${{ hashFiles('release/targets/*.json') }}" \
+            >> "$GITHUB_OUTPUT"
       - name: Restore kernel object cache
         id: restore-kernel
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: ${{ runner.temp }}/kernel-out
-          key: ${{ steps.kernel-key.outputs.kernel_key }}
+          key: ${{ steps.kernel-key.outputs.kernel_key || steps.kernel-key-aarch64.outputs.kernel_key }}
 
       - name: Fail closed until hosted builder exists
         run: |
@@ -1179,18 +1340,38 @@ jobs:
           echo "$shim" >> "$GITHUB_PATH"
 
 
+      # A stable build adopts the validated dev build's feature payloads byte
+      # for byte, so the daemons it ships are the ones that ran on hardware.
+      - name: Adopt validated dev build payloads
+        if: needs.resolve-and-preflight.outputs.purpose == 'prd'
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VALIDATED_DEV_BUILD: ${{ needs.resolve-and-preflight.outputs.validated_dev_build }}
+          TARGETS: ${{ matrix.targets }}
+          PRODUCT_SHA: ${{ needs.resolve-and-preflight.outputs.product_sha }}
+          PLATFORM_SHA: ${{ needs.resolve-and-preflight.outputs.platform_sha }}
+          LINUX_SHA: ${{ needs.resolve-and-preflight.outputs.linux_sha }}
+          UI_SHA: ${{ needs.resolve-and-preflight.outputs.ui_sha }}
+        run: |
+          set -euo pipefail
+          python3 build/ci/promotion_parity.py fetch --tag "$VALIDATED_DEV_BUILD" \
+            --targets "$TARGETS" --output "$RUNNER_TEMP/validated-dev-build" \
+            --product "$PRODUCT_SHA" --platform "$PLATFORM_SHA" \
+            --linux "$LINUX_SHA" --ui "$UI_SHA" --github-env "$GITHUB_ENV"
+
       - name: Build image and features
         env:
           # The staged ARMHF gcc/as/ld are dynamically linked against the
           # -armhf binutils libs inside the extracted root; the runner host
           # does not ship them. host-bin carries libfdt.so.1 for fdtget.
-          LD_LIBRARY_PATH: ${{ runner.temp }}/armhf-root/usr/lib/x86_64-linux-gnu:${{ runner.temp }}/host-bin
+          LD_LIBRARY_PATH: ${{ runner.temp }}/armhf-root/usr/lib/x86_64-linux-gnu${{ matrix.family == 'mt8167-arm64' && format(':{0}/aarch64-root/usr/lib/x86_64-linux-gnu', runner.temp) || '' }}:${{ runner.temp }}/host-bin
           LIBREECHO_PUBLIC_DEPS_ROOT: ${{ runner.temp }}/public-deps
           LIBREECHO_KERNEL_SRC: ${{ github.workspace }}/sources/linux
           LIBREECHO_TOOLING_SRC: ${{ github.workspace }}/sources/platform
           LIBREECHO_UI_SRC: ${{ github.workspace }}/sources/ui
           LIBREECHO_PRODUCT_SRC: ${{ github.workspace }}/sources/product
-          LIBREECHO_TARGETS: ${{ inputs.targets || 'radar_puffin' }}
+          LIBREECHO_TARGETS: ${{ matrix.targets }}
           LIBREECHO_KERNEL_OUT: ${{ runner.temp }}/kernel-out
           LIBREECHO_COMPONENT_CACHE_ROOT: ${{ runner.temp }}/component-cache
           LIBREECHO_REUSE_COMPONENT_CACHE: "1"
@@ -1226,7 +1407,7 @@ jobs:
           # interpreter are build inputs exactly like the other source-locked
           # components.
           LIBREECHO_OPUS_ARCHIVES_DIR: ${{ runner.temp }}/public-deps
-          LIBREECHO_MBEDTLS_SOURCE_ARCHIVE: ${{ runner.temp }}/public-deps/mbedtls-3.6.4.tar.bz2
+          LIBREECHO_MBEDTLS_SOURCE_ARCHIVE: ${{ runner.temp }}/public-deps/mbedtls-3.6.7.tar.bz2
           LIBREECHO_MBEDTLS_BUILD_PYTHON: ${{ runner.temp }}/mbedtls-build-venv/bin/python
           LIBREECHO_ADBD_KERNEL_HEADERS: ${{ runner.temp }}/kernel-uapi/include
           LIBREECHO_UI_CROSS: ${{ runner.temp }}/armhf-root/usr/bin/arm-linux-gnueabihf-
@@ -1257,6 +1438,16 @@ jobs:
           LIBREECHO_SPEEX_PREFIX: ${{ runner.temp }}/public-deps/neural/speexdsp-prefix
         run: build/ci/build-public-release.sh --targets "$LIBREECHO_TARGETS" --release-output image-and-features --no-publish
 
+      # Fail before anything is uploaded or published unless the stable build
+      # is the validated dev build apart from the update-channel files.
+      - name: Gate promotion parity with the validated dev build
+        if: needs.resolve-and-preflight.outputs.purpose == 'prd'
+        run: |
+          set -euo pipefail
+          mapfile -t runs < <(find "$RUNNER_TEMP/libreecho-build/out/runs" -mindepth 1 -maxdepth 1 -type d)
+          test "${#runs[@]}" -ge 1
+          python3 build/ci/promotion_parity.py check --dev "$RUNNER_TEMP/validated-dev-build" "${runs[@]}"
+
       - name: Record release source commits
         env:
           PRODUCT_SHA: ${{ needs.resolve-and-preflight.outputs.product_sha }}
@@ -1276,7 +1467,7 @@ jobs:
       - name: Record release request and public OTA key
         env:
           BUILD_PURPOSE: ${{ needs.resolve-and-preflight.outputs.purpose }}
-          TARGETS: ${{ inputs.targets || 'radar_puffin' }}
+          TARGETS: ${{ matrix.targets }}
           RELEASE_CHANNEL: ${{ needs.resolve-and-preflight.outputs.channel }}
           RELEASE_VERSION: ${{ needs.resolve-and-preflight.outputs.release_version }}
           RELEASE_NOTES: ${{ needs.resolve-and-preflight.outputs.release_notes }}
@@ -1358,7 +1549,7 @@ jobs:
       - name: Upload verified dev build
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: libreecho-${{ steps.dev-build-name.outputs.value }}
+          name: libreecho-${{ steps.dev-build-name.outputs.value }}${{ matrix.artifact_suffix }}
           path: ${{ runner.temp }}/libreecho-build/out/runs/*
           if-no-files-found: error
           retention-days: ${{ needs.resolve-and-preflight.outputs.purpose == 'sandbox' && 3 || 7 }}
@@ -1374,19 +1565,19 @@ jobs:
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: ${{ runner.temp }}/kernel-out
-          key: ${{ steps.kernel-key.outputs.kernel_key }}
+          key: ${{ steps.kernel-key.outputs.kernel_key || steps.kernel-key-aarch64.outputs.kernel_key }}
       - name: Save component cache
         if: always() && steps.restore-components.outputs.cache-hit != 'true'
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: ${{ runner.temp }}/component-cache
-          key: libreecho-components-v6-${{ runner.os }}-${{ needs.resolve-and-preflight.outputs.source_set_id }}-${{ hashFiles('build/build.sh', 'build/component-cache.py', 'build/ci/build-public-neural-deps.sh', 'build/inputs/public-inputs.json') }}
+          key: libreecho-components-v6${{ matrix.cache_infix }}-${{ runner.os }}-${{ needs.resolve-and-preflight.outputs.source_set_id }}-${{ hashFiles('build/build.sh', 'build/component-cache.py', 'build/ci/build-public-neural-deps.sh', 'build/inputs/public-inputs.json') }}
 
       - name: Upload bounded failure evidence
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: build-failure-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          name: build-failure-evidence-${{ github.run_id }}-${{ github.run_attempt }}${{ matrix.artifact_suffix }}
           if-no-files-found: ignore
           retention-days: 7
           path: |

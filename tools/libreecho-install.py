@@ -30,7 +30,7 @@ from typing import Any
 PHASE = "RELEASE_READY"
 SCHEMA = "libreecho-initial-install-v1"
 SHA256 = re.compile(r"[0-9a-f]{64}")
-RELEASE = re.compile(r"radar-puffin-(?:v[0-9]+\.[0-9]+\.[0-9]+|(?:nightly|build)-[0-9a-f-]+)")
+RELEASE = re.compile(r"(?:radar-puffin|libreecho)-(?P<suffix>v[0-9]+\.[0-9]+\.[0-9]+|(?:nightly|build)-[0-9a-f-]+)")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 PUBLIC_NAME = re.compile(r"[A-Za-z0-9._-]+")
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -497,7 +497,7 @@ def download_release(release_tag: str, repository: str, download_root: Path | st
     if not required.issubset(records):
         raise InstallerError(f"release is missing required assets: {sorted(required - set(records))}")
     alias = f"libreecho-{TARGET_INDEX[target]['release_slug']}-stable.ota.tar"
-    reuse_alias = release_tag.startswith("radar-puffin-v") and alias in records
+    reuse_alias = release_suffix(release_tag).startswith("v") and alias in records
     if reuse_alias and records[alias] != records[f"{prefix}.ota.tar"]:
         raise InstallerError("stable OTA alias checksum differs from versioned OTA")
     for name, digest in records.items():
@@ -552,9 +552,9 @@ def wait_for_fastboot_serial(fastboot_bin: str, requested: str, timeout: float,
     raise InstallerError("timed out waiting for fastboot USB")
 
 
-def adb_devices(adb_bin: str) -> list[str]:
+def adb_devices(adb_bin: str, states: tuple[str, ...] = ("device",)) -> list[str]:
     result = _run_command([adb_bin, "devices"], 10)
-    return [line.split()[0] for line in result.stdout.splitlines() if len(line.split()) >= 2 and line.split()[1] == "device"]
+    return [line.split()[0] for line in result.stdout.splitlines() if len(line.split()) >= 2 and line.split()[1] in states]
 
 
 def select_adb_serial(adb_bin: str, requested: str) -> str:
@@ -784,9 +784,11 @@ def brick_fastboot_payload(fastboot_bin: str, serial: str, payload: Path, budget
 
     The return value is never proof of success: a timeout, a nonzero transport reply, or
     any other inconclusive answer is "unknown", and the caller must reconcile from device
-    facts before trusting it. There is no automatic re-send. eMMC read-only, device-mismatch,
-    and bootloader-refusal replies are terminal. Every attempt, including partial output from
-    a timeout, is appended to the log.
+    facts before trusting it. There is no automatic re-send. eMMC read-only and device-mismatch
+    replies are terminal. A bootloader-refusal reply is not: stock LK can answer the brick
+    with "restricted on locked hw" after the payload has already taken effect (issue #293),
+    so it is reconciled like any other inconclusive reply. Every attempt, including partial
+    output from a timeout, is appended to the log.
     """
     _safe_regular(payload)
     argv = [fastboot_bin, "-s", serial, "flash", "brick", str(payload)]
@@ -807,9 +809,9 @@ def brick_fastboot_payload(fastboot_bin: str, serial: str, payload: Path, budget
     if result.returncode == 0:
         raise InstallerError("brick command succeeded but the device did not leave fastboot; not continuing")
     if FASTBOOT_COMMAND_REFUSED.search(output):
-        raise InstallerError(
-            "bootloader refused the brick payload; stopping without retry (see the BRICK log line)"
-        )
+        print("FASTBOOT STAGE: bootloader replied with a refusal; the payload may still have taken "
+              "effect, so the outcome is unknown until reconciled.", flush=True)
+        return "unknown"
     # Transport or other nonzero replies are indeterminate: reconcile, never re-send.
     print("FASTBOOT STAGE: brick reply was not conclusive; outcome unknown until reconciled.", flush=True)
     return "unknown"
@@ -890,7 +892,8 @@ def wait_for_post_brick_fastboot(fastboot_bin: str, adb_bin: str, serial: str, t
                 print(f"FASTBOOT STAGE: transient fastboot read failure; retrying ({error}).", flush=True)
         # Checked on every pass, not only when fastboot is absent: a stale listing that
         # still shows the serial must not hide a verified recovery ADB device.
-        if not bootloader_requested and serial in adb_devices_safe(adb_bin):
+        # TWRP lists itself as `recovery`, not `device`, in `adb devices`.
+        if not bootloader_requested and serial in adb_devices_safe(adb_bin, ("device", "recovery")):
             if _adb_recovery_is_verified(adb_bin, serial, target):
                 print("RECOVERY STAGE: verified TWRP/ADB board, marker and expdb Kaeru chain; requesting bootloader once.", flush=True)
                 _run_command([adb_bin, "-s", serial, "reboot", "bootloader"], 20, check=False)
@@ -907,9 +910,9 @@ def fastboot_devices_safe(fastboot_bin: str) -> list[str]:
         return []
 
 
-def adb_devices_safe(adb_bin: str) -> list[str]:
+def adb_devices_safe(adb_bin: str, states: tuple[str, ...] = ("device",)) -> list[str]:
     try:
-        return adb_devices(adb_bin)
+        return adb_devices(adb_bin, states)
     except InstallerError:
         return []
 
@@ -1073,11 +1076,20 @@ def _refuse_unsafe_reinstall_reboot(adb_bin: str, serial: str) -> None:
     )
 
 
+def release_suffix(tag):
+    """Version or build id of a release tag, accepting radar-puffin-* and libreecho-* alike."""
+    match = RELEASE.fullmatch(tag) if isinstance(tag, str) else None
+    if match is None:
+        raise InstallerError("invalid release tag")
+    return match.group("suffix")
+
+
 def target_asset_prefix(tag, target="radar_puffin"):
     if target not in TARGET_INDEX:
         raise InstallerError("unknown target")
-    stem = tag if target == "radar_puffin" else TARGET_INDEX[target]["release_slug"] + "-" + tag.removeprefix("radar-puffin-")
-    return "libreecho-" + stem
+    # Assets are named from the slug and version or build id, so an old tag and
+    # its product-neutral equivalent name the same files.
+    return "libreecho-" + TARGET_INDEX[target]["release_slug"] + "-" + release_suffix(tag)
 
 
 def verify_fastboot_product(fastboot_bin: str, serial: str, target=None, override=None) -> str:
@@ -1305,6 +1317,42 @@ def _write_userdata_sparse(raw: Path, sparse: Path, expected_bytes: int, metadat
         os.fsync(output.fileno())
     return programmed_bytes
 
+# ext4 features the userdata image must not carry. "orphan_file" only exists in
+# e2fsprogs >= 1.47; older mke2fs rejects the whole -O list if it is named, but
+# also cannot create it, so its disable is dropped when the host tool predates it.
+USERDATA_EXT4_DISABLED_FEATURES = ("^64bit", "^metadata_csum", "^metadata_csum_seed")
+USERDATA_EXT4_OPTIONAL_DISABLES = ("^orphan_file",)
+USERDATA_FEATURE_PROBE_BYTES = 16 * 1024 * 1024
+
+
+def _userdata_ext4_features(mke2fs: Path, scratch: Path, timeout: float) -> str:
+    """Return the mke2fs -O list, omitting disables this mke2fs does not know."""
+    features = list(USERDATA_EXT4_DISABLED_FEATURES)
+    probe = scratch / "feature-probe.ext4"
+    for feature in USERDATA_EXT4_OPTIONAL_DISABLES:
+        with probe.open("wb") as stream:
+            stream.truncate(USERDATA_FEATURE_PROBE_BYTES)
+        result = _run_command(
+            [str(mke2fs), "-F", "-q", "-t", "ext4", "-b", "4096",
+             "-O", ",".join(features + [feature]), str(probe)],
+            timeout,
+            check=False,
+        )
+        if result.returncode == 0:
+            features.append(feature)
+        elif "Invalid filesystem option set" in (result.stderr or "") + (result.stdout or ""):
+            print(
+                f"HOST NOTE: this mke2fs predates the {feature.lstrip('^')} ext4 feature and "
+                "cannot create it; formatting without that option.",
+                flush=True,
+            )
+        else:
+            detail = ((result.stderr or result.stdout) or "").strip()[-500:]
+            raise InstallerError(f"mke2fs feature probe failed ({result.returncode}): {detail}")
+    probe.unlink(missing_ok=True)
+    return ",".join(features)
+
+
 def format_userdata_in_fastboot(fastboot_bin: str, serial: str, timeout: float) -> None:
     """Build and flash a compatible sparse ext4 filesystem to userdata."""
     print("FASTBOOT STAGE: validating target product and partition geometry.", flush=True)
@@ -1327,11 +1375,12 @@ def format_userdata_in_fastboot(fastboot_bin: str, serial: str, timeout: float) 
         root = Path(temporary)
         raw = root / "userdata.ext4"
         sparse = root / "userdata.sparse.img"
+        features = _userdata_ext4_features(mke2fs, root, 60)
         with raw.open("wb") as stream:
             stream.truncate(size)
         _run_command(
             [str(mke2fs), "-F", "-t", "ext4", "-b", "4096", "-L", "LIBREECHO_DATA",
-             "-m", "0", "-O", "^64bit,^metadata_csum,^metadata_csum_seed,^orphan_file",
+             "-m", "0", "-O", features,
              "-E", "lazy_itable_init=0,lazy_journal_init=0", str(raw)],
             max(timeout, 300),
         )
@@ -1379,13 +1428,14 @@ def verify_adb_payload_readback(adb_bin: str, serial: str, slot: str, expected_s
     if digest is None or digest.group(1).lower() != expected_sha256.lower():
         actual = next(iter(names))
         if actual == expected_name:
-            # Legacy `_x` GPT behind an LK without the `_x` redirect (a unit converted
-            # to the kaeru chain by an old radar-kaeru-migration kit): `flash boot_X`
-            # landed in the ~110 MiB wrapper and p10/p11 still hold the old image.
+            # Legacy `_x` GPT behind an LK without the `_x` redirect (a unit on the Kaeru
+            # chain, e.g. converted by an old radar-kaeru-migration kit, or an Echo Dot,
+            # issue #378): `flash boot_X` landed in the ~110 MiB wrapper and p10/p11
+            # still hold the old image.
             raise InstallerError(
                 f"{expected_name} readback hash mismatch: the image fastboot wrote is not in "
-                f"mmcblk0p{part}. If this unit was converted to the kaeru chain, its partition "
-                "table still has the legacy _x layout. " + GPT_FIX_NEXT_STEPS
+                f"mmcblk0p{part}. If this unit runs the Kaeru chain, its partition table still "
+                f"has the legacy _x layout. {_KAERU_X_GPT_FIX_STEPS}"
             )
         raise InstallerError(f"{actual} readback hash mismatch")
 
@@ -2096,10 +2146,11 @@ def _v2_metadata_assets(release_dir: Path, prefix: str, release_tag: str) -> set
             or plan.get("activation") != "reboot"
             or plan.get("release") != version):
         raise InstallerError("published feature plan does not match the inventory")
-    if release_tag.startswith("radar-puffin-v"):
-        if release_tag.removeprefix("radar-puffin-v") != version:
+    tag_suffix = release_suffix(release_tag) if RELEASE.fullmatch(str(release_tag)) else ""
+    if tag_suffix.startswith("v"):
+        if tag_suffix != "v" + version:
             raise InstallerError("published feature asset inventory is invalid")
-    elif not release_tag.startswith(("radar-puffin-build-", "radar-puffin-nightly-")):
+    elif not tag_suffix.startswith(("build-", "nightly-")):
         raise InstallerError("published feature asset inventory needs a stable or dev release")
     assets = inventory.get("assets")
     if not isinstance(assets, list):
@@ -2202,9 +2253,9 @@ def _prepare(release_dir: Path, cache_root: Path, release_tag: str, target: str 
         f"{prefix}-build.json",
         f"{prefix}-run-one-shot.sh",
     }
-    if release_tag.startswith(("radar-puffin-nightly-", "radar-puffin-build-")):
+    if release_suffix(release_tag).startswith(("nightly-", "build-")):
         optional.update({f"{prefix}-build.json", f"{prefix}-verification.txt", f"{prefix}-run-one-shot.sh"})
-    if release_tag.startswith("radar-puffin-v"):
+    if release_suffix(release_tag).startswith("v"):
         optional.add(f"libreecho-{TARGET_INDEX[target]['release_slug']}-stable.ota.tar")
     optional |= _v2_metadata_assets(release_dir, prefix, release_tag)
     unexpected = set(records) - expected - optional
@@ -2445,10 +2496,11 @@ def one_shot(
                                   "bundle_sha256": bundle_sha, "userdata_formatted": False,
                                   "device_serial": serial, "slots": slots})
         verify_fastboot_product(fastboot_bin, serial, target, target_override)
+        # Read-only geometry/chain proof first: a refusal leaves userdata unformatted too.
+        print("FASTBOOT STAGE: verifying boot payload partition geometry.", flush=True)
+        _verify_fastboot_payload_geometry(fastboot_bin, serial, target)
         format_userdata_in_fastboot(fastboot_bin, serial, fastboot_timeout)
         _write_state(state_path, {"phase": "AMONET_HANDOFF", "release": release_tag, "bundle_sha256": bundle_sha, "userdata_formatted": True})
-        print("FASTBOOT STAGE: verifying boot payload partition geometry.", flush=True)
-        _verify_fastboot_payload_geometry(fastboot_bin, serial)
         _write_state(state_path, {"phase": "FASTBOOT_READY", "release": release_tag, "bundle_sha256": bundle_sha})
         for slot in selected:
             print(f"FASTBOOT STAGE: flashing verified boot payload to boot_{slot}.", flush=True)
@@ -2498,13 +2550,54 @@ def _fastboot_partition_size(fastboot_bin: str, serial: str, partition: str) -> 
     return int(value, 16)
 
 
-def _verify_fastboot_payload_geometry(fastboot_bin: str, serial: str) -> str:
+_KAERU_X_GPT_FIX_STEPS = (
+    "Convert only the partition table with the Kaeru migration kit "
+    "(tools/radar-kaeru-migration), using a kit that includes the issue #325 reboot guard "
+    "(LibreEcho #327; older kits reboot through the old OS and leave the unit unable to boot), "
+    "with LibreEcho running and ADB connected: first ./migrate.sh -s SERIAL --gpt-fix --dry-run, "
+    "then ./migrate.sh -s SERIAL --gpt-fix --verify, which ends with the unit in Kaeru fastboot. "
+    "Keep it there and rerun one-shot with --reinstall and a new --install-id from fastboot. "
+    "Do not use adb to reboot the running old LibreEcho to bootloader or fastboot, and do not boot "
+    "it again after the kit: the old OS overwrites the Kaeru chain in expdb (issue #325). "
+    "This applies to the Echo 2nd Gen (radar_puffin) and the Echo Dot (biscuit); on an Echo Dot "
+    "never run the kit's full boot-chain migration, which is for the Echo 2nd Gen only."
+)
+
+
+def _refuse_kaeru_on_legacy_x_layout(fastboot_bin: str, serial: str, target: str | None) -> None:
+    """Stop before any write when the `_x` stores sit behind a Kaeru LK (issue #378).
+
+    Only legacy Amonet redirects `flash boot_X` into `boot_X_x`. Kaeru resolves the
+    name boot_X, which on this table is the ~110 MiB wrapper (p17/p18), so the image
+    would boot from the wrapper while bootctl, OTA and the readback use p10/p11.
+    A stock-LK refusal of `oem kaeru-version` is the legacy chain; anything that is
+    not a clear refusal fails closed.
+    """
+    try:
+        kaeru = identify_kaeru(fastboot_bin, serial)
+    except InstallerError as error:
+        raise InstallerError(
+            "boot payload partitions are the legacy _x layout, but whether this unit runs the Kaeru "
+            "chain could not be determined (oem kaeru-version gave no clear answer); nothing was "
+            "written, refusing to flash boot_a/boot_b") from error
+    if kaeru is None:
+        return
+    board = {"radar_puffin": "Echo 2nd Gen (radar_puffin)", "biscuit": "Echo Dot (biscuit)"}.get(
+        target or "", target or "this unit")
+    raise InstallerError(
+        f"{board} runs the Kaeru chain ({kaeru}) on the legacy _x partition table. Kaeru has no _x "
+        "redirect, so flash boot_a/boot_b would write the old p17/p18 wrappers instead of "
+        f"boot_a_x/boot_b_x. Nothing was written. {_KAERU_X_GPT_FIX_STEPS}")
+
+
+def _verify_fastboot_payload_geometry(fastboot_bin: str, serial: str, target: str | None = None) -> str:
     """Prove which reviewed chain is present before `flash boot_X` is issued.
 
     The 16 MiB OS store is the same device node on both chains; only the name
     differs. Legacy Amonet redirects `flash boot_X` into `boot_X_x` and keeps the
     ~110 MiB wrapper in boot_X. The pinned Kaeru chain has no _x stores and
-    boot_X *is* the 16 MiB store. Anything else fails closed.
+    boot_X *is* the 16 MiB store. The `_x` layout behind a Kaeru LK has no
+    redirect and is refused. Anything else fails closed.
     """
     sizes = {name: _fastboot_partition_size(fastboot_bin, serial, name)
              for name in ("boot_a_x", "boot_b_x", "boot_a", "boot_b")}
@@ -2514,6 +2607,7 @@ def _verify_fastboot_payload_geometry(fastboot_bin: str, serial: str) -> str:
         wrappers = (sizes["boot_a"], sizes["boot_b"])
         if not all(size is not None and size > BOOT_BYTES for size in wrappers):
             raise InstallerError(f"legacy Amonet layout has unexpected wrapper geometry: {sizes}")
+        _refuse_kaeru_on_legacy_x_layout(fastboot_bin, serial, target)
         return "amonet"
     if stores_x == (None, None) and (sizes["boot_a"], sizes["boot_b"]) == (BOOT_BYTES, BOOT_BYTES):
         return "pinned"
@@ -2742,13 +2836,14 @@ def continue_one_shot(
             print(f"FASTBOOT STAGE: detected device {serial}; starting validated fastboot operations.", flush=True)
             _write_state(state_path, {**state, "device_serial": serial, "slots": slots})
             verify_fastboot_product(fastboot_bin, serial, saved_target, target)
+            if not userdata_formatted and phase == "FASTBOOT_READY" and not repair_userdata:
+                raise InstallerError("FASTBOOT_READY lacks userdata-format evidence; explicit --repair-userdata is required")
+            # Read-only geometry/chain proof first: a refusal leaves userdata unformatted too.
+            print("FASTBOOT STAGE: verifying boot payload partition geometry.", flush=True)
+            _verify_fastboot_payload_geometry(fastboot_bin, serial, saved_target)
             if not userdata_formatted:
-                if phase == "FASTBOOT_READY" and not repair_userdata:
-                    raise InstallerError("FASTBOOT_READY lacks userdata-format evidence; explicit --repair-userdata is required")
                 format_userdata_in_fastboot(fastboot_bin, serial, fastboot_timeout)
             _write_state(state_path, {"phase": "AMONET_HANDOFF", "release": release, "bundle_sha256": state["bundle_sha256"], "userdata_formatted": True})
-            print("FASTBOOT STAGE: verifying boot payload partition geometry.", flush=True)
-            _verify_fastboot_payload_geometry(fastboot_bin, serial)
             _write_state(state_path, {"phase": "FASTBOOT_READY", "release": release, "bundle_sha256": state["bundle_sha256"]})
             for slot in selected:
                 print(f"FASTBOOT STAGE: flashing verified boot payload to boot_{slot}.", flush=True)

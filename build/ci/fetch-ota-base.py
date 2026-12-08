@@ -19,8 +19,8 @@ from target_registry import DEFAULT, asset_prefix, load_target
 API = 'https://api.github.com/repos/aslater3/LibreEcho'
 DOWNLOAD = 'https://github.com/aslater3/LibreEcho/releases/download/'
 FEATURES = ('airplay2', 'tts', 'wakeword', 'stt', 'assistant')
-STABLE_TAG = re.compile(r'radar-puffin-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z')
-DEV_TAG = re.compile(r'radar-puffin-(?:build|nightly)-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16}\Z')
+STABLE_TAG = re.compile(r'(?:radar-puffin|libreecho)-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z')
+DEV_TAG = re.compile(r'(?:radar-puffin|libreecho)-(?:build|nightly)-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16}\Z')
 DEV_CHANNEL = 'radar-puffin-dev-channel'
 DEV_POINTER = 'release-pointer.txt'
 

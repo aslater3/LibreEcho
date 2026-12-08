@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import tempfile
+import textwrap
 import unittest
 ROOT=Path(__file__).parents[1]
 W=(ROOT/'.github/workflows/build-release.yml').read_text()
@@ -118,12 +119,13 @@ class Tests(unittest.TestCase):
     'libreecho-public-deps-v1-',
     'libreecho-musl-toolchain-v1-',
     'libreecho-neural-deps-v1-',
-    'libreecho-components-v6-',
     'libreecho-kernel-out-v2-parity-radar_puffin-biscuit-',
   ):
    self.assertIn(key, W)
   # The neural cache key binds the exact compiler bytes and the ARMHF root
   # package digest (any package added/removed/updated invalidates it).
+  # Components are namespaced per family; the mt8163-arm32 infix is empty.
+  self.assertIn('libreecho-components-v6${{ matrix.cache_infix }}-', W)
   self.assertIn('steps.armhf-id.outputs.armhf_cc_sha256', W)
   self.assertIn('steps.armhf-pkg.outputs.armhf_root_digest', W)
   self.assertIn('needs.prepare-public-inputs.outputs.armhf_root_digest', W)
@@ -144,7 +146,7 @@ class Tests(unittest.TestCase):
   # complete successful build.
   self.assertIn('if: always() && steps.restore-components.outputs.cache-hit', W)
   self.assertIn('if: success() && steps.restore-kernel.outputs.cache-hit', W)
-  # The AirPlay sysroot is staged in build-image as a full ARMHF glibc
+  # The AirPlay sysroot is staged in build-family as a full ARMHF glibc
   # dependency closure (apt --download-only with dependency resolution),
   # and the deps cache layer excludes it (derived, not fetched).
   self.assertIn('Stage public ARMHF AirPlay sysroot', W)
@@ -247,7 +249,8 @@ class Tests(unittest.TestCase):
   # The staged ARMHF binutils are dynamically linked against -armhf libs
   # inside the extracted root; the runner host lacks them, so the build
   # step must export LD_LIBRARY_PATH (host-bin too, for libfdt.so.1).
-  self.assertIn('LD_LIBRARY_PATH: ${{ runner.temp }}/armhf-root/usr/lib/x86_64-linux-gnu:${{ runner.temp }}/host-bin', W)
+  self.assertIn('LD_LIBRARY_PATH: ${{ runner.temp }}/armhf-root/usr/lib/x86_64-linux-gnu${{ matrix.family == \'mt8167-arm64\' && format', W)
+  self.assertIn("}}:${{ runner.temp }}/host-bin", W)
   self.assertIn('"$RUNNER_TEMP/armhf-root/usr/sbin"', W)
   self.assertIn('find "$RUNNER_TEMP/public-deps/host-tools/bin" -type f -exec chmod 0755 {} +', W)
   # Host build tools missing from the ubuntu-24.04 runner image are staged
@@ -369,7 +372,7 @@ class Tests(unittest.TestCase):
    self.assertEqual(verified.returncode, 0, verified.stderr)
 
  def test_reviewed_signing_dependencies_are_downloaded_before_install(self):
-  build_image = W.index('  build-image:')
+  build_image = W.index('  build-family:')
   download = W.index('name: public-deps-${{ needs.resolve-and-preflight.outputs.source_set_id }}', build_image)
   install = W.index('Install reviewed OTA signing dependency closure', build_image)
   self.assertLess(download, install)
@@ -441,6 +444,7 @@ class Tests(unittest.TestCase):
                           'python3 "'+str(ROOT/'build/ci/resolve-source-set.py')+'"')
   script = script.replace('python3 build/ci/ota_v2_inputs.py', 'python3 "'+str(ROOT/'build/ci/ota_v2_inputs.py')+'"')
   stub = 'git() { printf "%s\trefs/heads/test\n" '+('a'*40)+'; }\n'
+  VALIDATED = 'radar-puffin-build-'+'a'*7+'-'+'b'*16+'-'+'c'*16
   cases = [
    ('pull_request', 'main', '', '', '', 'sandbox', 'github', 'dev', True),
    ('push', 'main', '', '', '', 'sandbox', 'github', 'dev', True),
@@ -450,7 +454,10 @@ class Tests(unittest.TestCase):
    ('workflow_dispatch', 'main', 'dev', 'unsigned', '', 'dev', 'local', 'dev', True),
    ('workflow_dispatch', 'release/0.14.0', 'sandbox', 'signed', '', 'sandbox', 'local', 'dev', True),
    ('workflow_dispatch', 'release/0.14.0', 'dev', 'unsigned', '', 'dev', 'local', 'dev', True),
-   ('workflow_dispatch', 'release/0.14.0', 'prd', 'unsigned', '0.14.0', 'prd', 'local', 'stable', True),
+   ('workflow_dispatch', 'release/0.14.0', 'prd', 'unsigned', '0.14.0', 'prd', 'local', 'stable', True, VALIDATED),
+   ('workflow_dispatch', 'release/0.14.0', 'prd', 'unsigned', '0.14.0', '', '', '', False),
+   ('workflow_dispatch', 'release/0.14.0', 'prd', 'unsigned', '0.14.0', '', '', '', False, 'radar-puffin-v0.13.0'),
+   ('workflow_dispatch', 'release/0.14.0', 'dev', 'unsigned', '', '', '', '', False, VALIDATED),
    ('workflow_dispatch', 'main', 'prd', 'unsigned', '0.14.0', '', '', '', False),
    ('workflow_dispatch', 'main', 'dev', 'signed', '', '', '', '', False),
    ('workflow_dispatch', 'main', 'prd', 'signed', '0.14.0', '', '', '', False),
@@ -460,7 +467,7 @@ class Tests(unittest.TestCase):
   ]
   import json
   script = script.replace('sys.path.insert(0,"build/ci")', 'sys.path.insert(0,'+json.dumps(str(ROOT/'build/ci'))+')')
-  for event, ref, purpose, signing, version, expected, mode, channel, success in cases:
+  for event, ref, purpose, signing, version, expected, mode, channel, success, *validated in cases:
    with self.subTest(event=event, ref=ref, purpose=purpose, signing=signing), tempfile.TemporaryDirectory() as tmp:
     out = Path(tmp)/'output'
     notes = Path(tmp)/'release/radar-puffin-v0.14.0.md'
@@ -471,7 +478,8 @@ class Tests(unittest.TestCase):
                RELEASE_VERSION=version, SSH_ENABLED_INPUT='disabled',
                OTA_FORMAT_INPUT='v3', OTA_RELEASE_INPUT='',
                PR_HEAD_REPOSITORY='', GITHUB_REPOSITORY='aslater3/LibreEcho', GITHUB_HEAD_REF='test',
-               GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1')
+               GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1',
+               VALIDATED_DEV_BUILD=validated[0] if validated else '')
     result = subprocess.run(['bash', '-c', stub+script], cwd=tmp, env=env,
                             capture_output=True, text=True)
     self.assertEqual(result.returncode == 0, success, result.stdout+result.stderr)
@@ -529,6 +537,26 @@ class Tests(unittest.TestCase):
   # which reads LIBREECHO_PLATFORM_SOURCE; exporting only the test-suite name
   # would silently fall back to the Product adapter.
   self.assertIn('LIBREECHO_PLATFORM_SOURCE: ${{ github.workspace }}/platform-source', W)
+
+ def test_prepare_public_inputs_authenticates_patches_from_pinned_platform_checkout(self):
+  # The whole-inventory fetch stages a patched archive tree, so it must
+  # authenticate the Product patch mirror from the Platform checkout pinned to
+  # the resolved platform_sha (never a mutable ref) and pass those exact
+  # lock/patch paths to the fetch step.
+  start = W.index('  prepare-public-inputs:')
+  end = W.index('  build-family:', start)
+  job = W[start:end]
+  checkout = job[job.index('Check out pinned Platform patch inventory'):job.index('Fetch public input inventory')]
+  fetch = job[job.index('Fetch public input inventory'):job.index('Save fetched public inputs cache')]
+  self.assertIn('repository: aslater3/LibreEcho-Platform', checkout)
+  self.assertIn('ref: ${{ needs.resolve-and-preflight.outputs.platform_sha }}', checkout)
+  self.assertNotIn('ref: main', checkout)
+  self.assertIn('path: platform-source', checkout)
+  self.assertIn("if: steps.restore-deps.outputs.cache-hit != 'true'", checkout)
+  self.assertIn('test -f "$platform_sendspin/SOURCE.lock"', fetch)
+  self.assertIn('test -d "$platform_sendspin/patches"', fetch)
+  self.assertIn('--source-lock "$platform_sendspin/SOURCE.lock"', fetch)
+  self.assertIn('--patch-dir "$platform_sendspin/patches"', fetch)
 
  def test_release_gate_triggers_cover_gate_inputs(self):
   # Files consumed by the release gate must trigger it when changed directly;
@@ -822,5 +850,91 @@ class SshInputInventoryTests(unittest.TestCase):
 
  def test_dropbear_is_only_built_when_ssh_is_enabled(self):
   self.assertIn('if [[ "$SSH_ENABLED" == 1 ]]; then',B[:B.index('DROPBEAR_BUILDER=')][-400:])
+
+
+ def _family_job(self):
+  # build-family is the last job in the workflow.
+  return W[W.index('  build-family:\n'):]
+
+ def _family_steps(self):
+  parts=re.split(r'\n(?=      - )', self._family_job())
+  # Drop comment-only lines so prose in a comment cannot stand in for a step.
+  steps=[p for p in parts if p.startswith('      - ')]
+  return ['\n'.join(l for l in p.split('\n') if not l.lstrip().startswith('#')) for p in steps]
+
+ def _run_family_selector(self, targets):
+  # Execute the selector step as written, not a copy of its logic.
+  step=W.split('      - name: Select build families\n',1)[1].split('      - id: resolve',1)[0]
+  script=textwrap.dedent(step.split('        run: |\n',1)[1])
+  script=script.replace('python3 build/ci/validate-targets.py',
+                        'python3 "'+str(ROOT/'build/ci/validate-targets.py')+'"')
+  with tempfile.TemporaryDirectory() as tmp:
+   out=Path(tmp)/'out'
+   env={**os.environ,'GITHUB_OUTPUT':str(out),'TARGETS_INPUT':targets}
+   result=subprocess.run(['bash','-c',script],cwd=tmp,env=env,capture_output=True,text=True,timeout=120)
+   self.assertEqual(result.returncode,0,result.stderr)
+   line=out.read_text().strip()
+   self.assertTrue(line.startswith('build_families='),line)
+   return json.loads(line.split('=',1)[1])['include']
+
+ def test_arm32_leg_keeps_cache_keys_and_artifact_names(self):
+  self.assertEqual(self._run_family_selector('radar_puffin,biscuit'),
+                   [{'family':'mt8163-arm32','targets':'radar_puffin,biscuit',
+                     'artifact_suffix':'','cache_infix':''}])
+  self.assertEqual(self._run_family_selector('radar_puffin')[0]['artifact_suffix'],'')
+  steps={p.split('\n',1)[0]:p for p in self._family_steps()}
+  kernel=steps['      - name: Compute kernel cache key']
+  # The arm32 key literal and printf body are unchanged from build-image.
+  self.assertIn("printf 'kernel_key=libreecho-kernel-out-v2-parity-radar_puffin-biscuit-%s-%s-%s-%s\\n' \\",kernel)
+  self.assertIn('sha256sum "$RUNNER_TEMP/armhf-root/usr/bin/arm-linux-gnueabihf-gcc-13"',kernel)
+  self.assertIn('sources/linux/arch/arm/configs/mt8163_arm32_defconfig',kernel)
+  self.assertIn("if: matrix.family == 'mt8163-arm32'",kernel)
+  # Artifact names are the old names with an empty arm32 suffix.
+  self.assertIn('name: libreecho-${{ steps.dev-build-name.outputs.value }}${{ matrix.artifact_suffix }}',W)
+  self.assertIn('name: build-failure-evidence-${{ github.run_id }}-${{ github.run_attempt }}${{ matrix.artifact_suffix }}',W)
+  self.assertIn('libreecho-components-v6${{ matrix.cache_infix }}-${{ runner.os }}-',W)
+
+ def test_families_are_independent(self):
+  job=self._family_job()
+  header=job.split('    runs-on:',1)[0]
+  self.assertIn('needs: [resolve-and-preflight, prepare-public-inputs, contract-checks]',header)
+  self.assertIn('fail-fast: false',header)
+  self.assertIn('matrix: ${{ fromJSON(needs.resolve-and-preflight.outputs.build_families) }}',header)
+  # No job depends on a family leg, so one leg cannot block the other's artifacts.
+  self.assertNotIn('needs.build-family',W)
+  self.assertNotIn('needs: build-family',W)
+  # Family-keyed caches: the arm64 kernel and cross keys never equal the arm32 key.
+  self.assertIn('kernel_key=libreecho-kernel-out-v3-%s-%s-%s-%s-%s-%s',W)
+  self.assertIn('"${{ matrix.family }}" \\',W)
+  self.assertIn('libreecho-aarch64-cross-v1-${{ runner.os }}-',W)
+  self.assertIn('steps.kernel-key.outputs.kernel_key || steps.kernel-key-aarch64.outputs.kernel_key',W)
+  # Target-scoped values come from the leg, never the dispatch input.
+  self.assertNotIn("inputs.targets || 'radar_puffin'",job)
+  self.assertEqual(job.count('${{ matrix.targets }}'),5)
+
+ def test_aarch64_steps_run_only_in_arm64_leg(self):
+  guard="matrix.family == 'mt8167-arm64'"
+  aarch64_steps=[]
+  for step in self._family_steps():
+   name=step.split('\n',1)[0]
+   if 'aarch64' not in step:
+    continue
+   # Shared steps may read an arm64-only output; only the steps named for it are guarded.
+   if 'aarch64' not in name.lower() and name!='      - name: Build image and features':
+    continue
+   aarch64_steps.append(name)
+   if name=='      - name: Build image and features':
+    # Shared step: its only aarch64 reference is the arm64-guarded linker path.
+    self.assertIn("LD_LIBRARY_PATH: ${{ runner.temp }}/armhf-root/usr/lib/x86_64-linux-gnu${{ "+guard+" && format(':{0}/aarch64-root/usr/lib/x86_64-linux-gnu', runner.temp) || '' }}:${{ runner.temp }}/host-bin",step)
+    self.assertEqual(step.count('aarch64'),step.count(guard))
+    continue
+   header=step.split('\n        run:',1)[0].split('\n        uses:',1)[0]
+   self.assertIn(guard,header,f'{name} must be guarded by {guard}')
+  self.assertTrue(aarch64_steps)
+  # The Radar linker path never gains the aarch64 root.
+  self.assertNotIn('aarch64-root/usr/lib/x86_64-linux-gnu:${{ runner.temp }}/host-bin',W)
+  # The aarch64 cross is fetched in the family leg, not in the shared prepare job.
+  prepare=W[W.index('  prepare-public-inputs:'):W.index('  build-family:')]
+  self.assertNotIn('aarch64',prepare)
 
 if __name__=='__main__': unittest.main()

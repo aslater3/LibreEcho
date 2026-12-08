@@ -51,7 +51,9 @@ KERNEL_SRC="$(cd -- "$KERNEL_SRC_INPUT" && pwd -P)"
 TOOLING_SRC_INPUT="${LIBREECHO_TOOLING_SRC:?ERROR: set LIBREECHO_TOOLING_SRC explicitly}"
 [[ -d "$TOOLING_SRC_INPUT" ]] || { echo "ERROR: tooling source directory not found: $TOOLING_SRC_INPUT" >&2; exit 1; }
 TOOLING_SRC="$(cd -- "$TOOLING_SRC_INPUT" && pwd -P)"
-TOOLS_DIR="$TOOLING_SRC/tools/mt8163-arm32"
+# TOOLS_DIR and every path derived from it are target-scoped, so they are set
+# after the descriptor is resolved (see the KERNEL_ARCH block).
+TOOLS_DIR=
 KERNEL_OUT_INPUT="${LIBREECHO_KERNEL_OUT:?ERROR: set LIBREECHO_KERNEL_OUT explicitly outside source trees}"
 mkdir -p "$KERNEL_OUT_INPUT"
 KERNEL_OUT="$(cd -- "$KERNEL_OUT_INPUT" && pwd -P)"
@@ -77,7 +79,6 @@ AUDIO_TOOLS_DIR="$GENERATED_ROOT/audio-tools"
 WIRELESS_TOOLS_OUTPUT="$GENERATED_ROOT/wireless-tools"
 WIRELESS_REGDB_OUTPUT="$GENERATED_ROOT/wireless-regdb"
 LIBSODIUM_OUTPUT="$GENERATED_ROOT/libsodium-1.0.18"
-NETWORK_TOOLS_BUILDER="$TOOLS_DIR/network-tools/build_wireless_tools.sh"
 AIRPLAY_SYSROOT="${LIBREECHO_AIRPLAY_SYSROOT:?ERROR: set LIBREECHO_AIRPLAY_SYSROOT explicitly}"
 if [[ -n "${LIBREECHO_AIRPLAY_CXX:-}" ]]; then
   AIRPLAY_CXX="$LIBREECHO_AIRPLAY_CXX"
@@ -118,8 +119,6 @@ CORE_GCC_LIBDIR="${LIBREECHO_CORE_GCC_LIBDIR:?ERROR: set exact ARMHF GCC runtime
 # the release workflow installs outside the source trees.
 MBEDTLS_SOURCE_ARCHIVE="${LIBREECHO_MBEDTLS_SOURCE_ARCHIVE:?ERROR: set LIBREECHO_MBEDTLS_SOURCE_ARCHIVE explicitly}"
 MBEDTLS_BUILD_PYTHON="${LIBREECHO_MBEDTLS_BUILD_PYTHON:?ERROR: set LIBREECHO_MBEDTLS_BUILD_PYTHON explicitly}"
-MBEDTLS_BUILDER="$TOOLS_DIR/mbedtls/build_mbedtls.sh"
-MBEDTLS_SOURCE_LOCK="$TOOLS_DIR/mbedtls/SOURCE.lock"
 # The bundle builds its own source-locked Opus stack, not a caller-certified prefix.
 OPUS_ARCHIVES_DIR="${LIBREECHO_OPUS_ARCHIVES_DIR:?ERROR: set LIBREECHO_OPUS_ARCHIVES_DIR explicitly}"
 SHERPA_SOURCE=
@@ -154,9 +153,6 @@ ASSISTANT_CA_BUNDLE="$INPUTS/ca-certificates-20260601.crt"
 ASSISTANT_CA_COPYRIGHT="$INPUTS/ca-certificates-20260601.copyright"
 SSH_ENABLED="${LIBREECHO_SSH_ENABLED:-0}"
 JOBS="${JOBS:-$(nproc)}"
-OTA_DIR="$TOOLS_DIR/ota"
-PLATFORM_RUNTIME_VERIFIER="$TOOLS_DIR/feature_runtime/verify_runtime.py"
-OTA_PUBLIC_KEY="$OTA_DIR/ota-public-key.hex"
 OTA_SIGNING_KEY="${LIBREECHO_OTA_SIGNING_KEY:-$PRIVATE_ROOT/ota-signing-key.hex}"
 OTA_SIGNING_MODE="${LIBREECHO_OTA_SIGNING_MODE:-github}"
 # Release workflow dispatches pass v2 explicitly. Local builds which do not
@@ -181,8 +177,6 @@ OTA_MUSL_TARGET_GCC_LIB="$(
 )"
 ADBD_SOURCE="${LIBREECHO_ADBD_SOURCE:?ERROR: set LIBREECHO_ADBD_SOURCE to a clean pinned AOSP system/core checkout}"
 ADBD_KERNEL_HEADERS="${LIBREECHO_ADBD_KERNEL_HEADERS:?ERROR: set LIBREECHO_ADBD_KERNEL_HEADERS to an exported Linux UAPI tree}"
-ADBD_BUILDER="$TOOLS_DIR/adbd/build_adbd.sh"
-BOOT_ENVELOPE_GENERATOR="$TOOLS_DIR/generate_boot_envelope.py"
 KERNEL_ZIMAGE_OVERRIDE="${LIBREECHO_KERNEL_ZIMAGE_OVERRIDE:-}"
 KERNEL_ZIMAGE_OVERRIDE_SHA256="${LIBREECHO_KERNEL_ZIMAGE_OVERRIDE_SHA256:-}"
 KERNEL_SYSTEM_MAP_OVERRIDE="${LIBREECHO_KERNEL_SYSTEM_MAP_OVERRIDE:-}"
@@ -191,6 +185,12 @@ AIRPLAY_PAYLOAD_OVERRIDE="${LIBREECHO_AIRPLAY_PAYLOAD_OVERRIDE:-}"
 AIRPLAY_MANIFEST_OVERRIDE="${LIBREECHO_AIRPLAY_MANIFEST_OVERRIDE:-}"
 ASSISTANT_PAYLOAD_OVERRIDE="${LIBREECHO_ASSISTANT_PAYLOAD_OVERRIDE:-}"
 ASSISTANT_MANIFEST_OVERRIDE="${LIBREECHO_ASSISTANT_MANIFEST_OVERRIDE:-}"
+TTS_PAYLOAD_OVERRIDE="${LIBREECHO_TTS_PAYLOAD_OVERRIDE:-}"
+TTS_MANIFEST_OVERRIDE="${LIBREECHO_TTS_MANIFEST_OVERRIDE:-}"
+WAKEWORD_PAYLOAD_OVERRIDE="${LIBREECHO_WAKEWORD_PAYLOAD_OVERRIDE:-}"
+WAKEWORD_MANIFEST_OVERRIDE="${LIBREECHO_WAKEWORD_MANIFEST_OVERRIDE:-}"
+STT_PAYLOAD_OVERRIDE="${LIBREECHO_STT_PAYLOAD_OVERRIDE:-}"
+STT_MANIFEST_OVERRIDE="${LIBREECHO_STT_MANIFEST_OVERRIDE:-}"
 PUBLIC_RELEASE_MODE="${LIBREECHO_PUBLIC_RELEASE:-0}"
 PRODUCT_SRC="${LIBREECHO_PRODUCT_SRC:-}"
 product_head=
@@ -395,7 +395,43 @@ IFS=, read -r -a selected_targets <<< "$TARGETS"
 TARGET="${selected_targets[0]}"
 target_values="$(python3 -B "$PIPELINE/ci/validate-targets.py" --targets "$TARGET" --shell)"
 eval "$target_values" # only schema-validated identifiers/digests; no user strings
+case "$KERNEL_ARCH" in
+  arm)
+    KERNEL_IMAGE_NAME=zImage
+    KERNEL_BOOT_SUBDIR=arch/arm/boot
+    KERNEL_DTS_SUBDIR=arch/arm/boot/dts
+    KERNEL_DTB_TARGET=$KERNEL_DTB_NAME
+    KERNEL_CROSS="${LIBREECHO_KERNEL_CROSS:-$CROSS}"
+    ;;
+  arm64)
+    KERNEL_IMAGE_NAME=Image
+    KERNEL_BOOT_SUBDIR=arch/arm64/boot
+    KERNEL_DTS_SUBDIR=arch/arm64/boot/dts
+    KERNEL_DTB_TARGET=$KERNEL_DTB_NAME
+    # The host cross is pinned separately from the armv7 userspace cross; no
+    # userspace binary is ever built with it.
+    KERNEL_CROSS="${LIBREECHO_AARCH64_CROSS:-}"
+    [[ -n "$KERNEL_CROSS" ]] || {
+      echo "ERROR: target $TARGET needs the pinned aarch64 kernel cross; set LIBREECHO_AARCH64_CROSS to the staged usr/bin/aarch64-linux-gnu- prefix" >&2
+      exit 1
+    }
+    ;;
+  *) echo "ERROR: unsupported descriptor kernel arch: $KERNEL_ARCH" >&2; exit 1 ;;
+esac
+# KERNEL_DTB_NAME is the kernel make target relative to the kernel's DTS
+# directory, arch/$KERNEL_ARCH/boot/dts (Linux 6.18:
+# mediatek/libreecho-radar-puffin.dtb). Runs, image packaging and
+# combined-release parity use the bare file name.
+KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"
 TOOLS_DIR="$TOOLING_SRC/tools/$TOOLS_PROFILE"
+NETWORK_TOOLS_BUILDER="$TOOLS_DIR/network-tools/build_wireless_tools.sh"
+OTA_DIR="$TOOLS_DIR/ota"
+OTA_PUBLIC_KEY="$OTA_DIR/ota-public-key.hex"
+PLATFORM_RUNTIME_VERIFIER="$TOOLS_DIR/feature_runtime/verify_runtime.py"
+MBEDTLS_BUILDER="$TOOLS_DIR/mbedtls/build_mbedtls.sh"
+MBEDTLS_SOURCE_LOCK="$TOOLS_DIR/mbedtls/SOURCE.lock"
+ADBD_BUILDER="$TOOLS_DIR/adbd/build_adbd.sh"
+BOOT_ENVELOPE_GENERATOR="$TOOLS_DIR/generate_boot_envelope.py"
 platform_args() {
   local output
   output="$(python3 -B "$PIPELINE/ci/platform-target-args.py" --tool "$1" --target "$TARGET" "${@:2}")" || return
@@ -408,6 +444,19 @@ for probe_target in "${selected_targets[@]}"; do
     python3 -B "$PIPELINE/ci/platform-target-args.py" --tool "$TOOLS_DIR/$probe_tool" --target "$probe_target" >/dev/null
   done
 done
+# The kernel ARCH comes from the descriptor, but the build pins only the
+# armhf cross, so a descriptor with an arm64 kernel cannot be built yet and
+# fails closed here. Upgrade path: add a pinned aarch64 cross to
+# prepare-public-inputs, select KERNEL_CROSS from it by arch, derive the
+# image name (Image) and boot directory (arch/arm64/boot) from the arch where
+# the kernel is built and packaged below (today zImage and arch/arm/boot), and
+# give the MT8163-only production checks below an arm64 branch.
+case "$KERNEL_ARCH" in
+  arm) ;;
+  arm64) echo "ERROR: target $TARGET needs an $KERNEL_ARCH kernel cross toolchain; this build provisions only armhf" >&2; exit 1 ;;
+  *) echo "ERROR: unsupported descriptor kernel arch: $KERNEL_ARCH" >&2; exit 1 ;;
+esac
+KERNEL_CROSS="$CROSS"
 case "$IMAGE_PROFILE" in development|ota) ;; *) echo "ERROR: invalid image profile: $IMAGE_PROFILE" >&2; exit 1 ;; esac
 case "$SERVICE_PROFILE" in diagnostic|production) ;; *) echo "ERROR: invalid service profile: $SERVICE_PROFILE" >&2; exit 1 ;; esac
 case "$UPDATE_CHANNEL" in dev|stable) ;; *) echo "ERROR: invalid update channel: $UPDATE_CHANNEL" >&2; exit 1 ;; esac
@@ -459,6 +508,9 @@ if [[ "$PUBLIC_RELEASE_MODE" == 1 ]]; then
   product_state=clean
   product_diffsha="$(source_state_sha256 "$PRODUCT_SRC")"
 fi
+if [[ "$KERNEL_ARCH" == arm ]]; then
+# The audio FPGA and its SPI driver are MT8163 hardware. A kernel family that
+# does not use them declares what it needs in its target descriptor.
 if [[ "$FEATURES_ENABLED" == 1 && "$SERVICE_PROFILE" == production ]]; then
   fpga_firmware="$KERNEL_SRC/firmware/i2s_to_spi_v34.bin"
   [[ -f "$fpga_firmware" && ! -L "$fpga_firmware" ]] || {
@@ -469,16 +521,17 @@ if [[ "$FEATURES_ENABLED" == 1 && "$SERVICE_PROFILE" == production ]]; then
     echo "ERROR: MT8163 audio FPGA firmware identity mismatch" >&2; exit 1
   }
   grep -qx 'CONFIG_SND_SOC_AMZN_MT8163_SPI_AUDIO=y' \
-    "$KERNEL_SRC/arch/arm/configs/$KERNEL_DEFCONFIG" || {
+    "$KERNEL_SRC/arch/$KERNEL_ARCH/configs/$KERNEL_DEFCONFIG" || {
     echo "ERROR: full-feature production build requires the verified MT8163 audio driver" >&2; exit 1
   }
+fi
 fi
 case "$OTA_SIGNING_MODE" in github|local) ;; *) echo "ERROR: invalid OTA signing mode: $OTA_SIGNING_MODE" >&2; exit 1 ;; esac
 case "$OTA_FORMAT" in
   v1) ;;
   v3)
     [[ "$OTA_RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "ERROR: v3 requires version X.Y.Z" >&2; exit 1; }
-    [[ "$OTA_TARGET_RELEASE_TAG" =~ ^radar-puffin-(v[0-9]+\.[0-9]+\.[0-9]+|(build|nightly)-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16})$ ]] || { echo "ERROR: v3 requires immutable LIBREECHO_TARGET_RELEASE_TAG" >&2; exit 1; }
+    [[ "$OTA_TARGET_RELEASE_TAG" =~ ^(radar-puffin|libreecho)-(v[0-9]+\.[0-9]+\.[0-9]+|(build|nightly)-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16})$ ]] || { echo "ERROR: v3 requires immutable LIBREECHO_TARGET_RELEASE_TAG" >&2; exit 1; }
     [[ "$OTA_EXPECTED_PUBLIC_KEY_SHA256" =~ ^[0-9a-f]{64}$ && -f "$OTA_PUBLIC_KEY" && ! -L "$OTA_PUBLIC_KEY" ]] || { echo "ERROR: v3 requires trusted image key anchor" >&2; exit 1; }
     [[ "$(sha256sum "$OTA_PUBLIC_KEY" | awk '{print $1}')" == "$OTA_EXPECTED_PUBLIC_KEY_SHA256" ]] || { echo "ERROR: v3 image key anchor mismatch" >&2; exit 1; }
     [[ "$IMAGE_PROFILE" == ota ]] || { echo "ERROR: v3 requires OTA image profile" >&2; exit 1; }
@@ -495,7 +548,7 @@ git -C "$TOOLING_SRC" rev-parse --show-toplevel >/dev/null 2>&1 || {
   echo "ERROR: tooling source is not a Git worktree: $TOOLING_SRC" >&2; exit 1;
 }
 [[ -d "$TOOLS_DIR" ]] || {
-  echo "ERROR: MT8163 tooling directory not found: $TOOLS_DIR" >&2; exit 1;
+  echo "ERROR: target tooling directory not found: $TOOLS_DIR" >&2; exit 1;
 }
 [[ -d "$UI_SOURCE" ]] || { echo "ERROR: missing LibreEcho-UI source: $UI_SOURCE" >&2; exit 1; }
 if [[ "$FEATURES_ENABLED" == 1 ]]; then
@@ -659,8 +712,8 @@ if [[ "$FEATURES_ENABLED" == 1 ]]; then
   fi
   pinned_inputs+=(
     curl-8.21.0.tar.xz ca-certificates-20260601.crt
-    ca-certificates-20260601.copyright nqptp-1.2.8.tar.gz
-    shairport-sync-5.1.tar.gz ffmpeg-6.1.1.tar.xz
+    ca-certificates-20260601.copyright nqptp-1.2.9.tar.gz
+    shairport-sync-5.6.2.tar.gz ffmpeg-6.1.6.tar.xz
     host-tools/bin/plistutil host-tools/lib/libplist-2.0.so.4
     host-tools/manifest.json host-tools/share/libplist/copyright
     host-tools/share/libplist/COPYING.LESSER
@@ -848,12 +901,12 @@ echo "wpa_supplicant_sha256=$wpa_supplicant_sha"
 
 if ((defconfig)) || [[ ! -f "$KERNEL_OUT/.config" ]]; then
   if ((defconfig)); then
-    echo "=== regenerating ARM32 defconfig (requested) ==="
+    echo "=== regenerating $KERNEL_ARCH defconfig (requested) ==="
   else
-    echo "=== generating ARM32 defconfig (new build directory) ==="
+    echo "=== generating $KERNEL_ARCH defconfig (new build directory) ==="
   fi
-  make -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH=arm CROSS_COMPILE="$CROSS" \
-    LD="${CROSS}ld.bfd" "$KERNEL_DEFCONFIG"
+  make -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH="$KERNEL_ARCH" CROSS_COMPILE="$KERNEL_CROSS" \
+    LD="${KERNEL_CROSS}ld.bfd" "$KERNEL_DEFCONFIG"
 fi
 
 recovery_marker_kconfig=0
@@ -870,11 +923,11 @@ if grep -Rqs --include='Kconfig*' 'config LIBREECHO_DEV_RECOVERY_MARKER' "$KERNE
       ;;
   esac
 fi
-make -s -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH=arm CROSS_COMPILE="$CROSS" \
-  LD="${CROSS}ld.bfd" olddefconfig
+make -s -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH="$KERNEL_ARCH" CROSS_COMPILE="$KERNEL_CROSS" \
+  LD="${KERNEL_CROSS}ld.bfd" olddefconfig
 
 # The 3.18 kernel carries the MediaTek controller and Android gadget under
-# vendor symbols.  Current 6.1 uses the upstream MUSB controller and configfs
+# vendor symbols.  Linux 6.1 and 6.18 use the upstream MUSB controller and configfs
 # gadget path.  Keep the contract explicit for both generations.
 require_config() {
   local symbol="$1"
@@ -900,46 +953,51 @@ require_any_config() {
 }
 
 require_any_config y USB_MTK_HDRC USB_MUSB_HDRC
-if grep -qxF 'CONFIG_USB_G_ANDROID=y' "$KERNEL_OUT/.config"; then
+if [[ "$KERNEL_ARCH" == arm ]] && grep -qxF 'CONFIG_USB_G_ANDROID=y' "$KERNEL_OUT/.config"; then
   :
 elif grep -qxF 'CONFIG_USB_MUSB_HDRC=y' "$KERNEL_OUT/.config"; then
-  # Generic FunctionFS is not enough: without the MT8163 glue and configfs
-  # functions there is no UDC to bind and neither ADB nor RNDIS can enumerate.
+  # Generic FunctionFS is not enough: without the SoC glue and configfs
+  # functions there is no UDC to bind and neither ADB nor networking can
+  # enumerate.
   require_config CONFIGFS_FS y
   require_config USB_MUSB_MEDIATEK y
   require_config USB_CONFIGFS y
   require_config USB_CONFIGFS_F_FS y
-  require_config USB_CONFIGFS_RNDIS y
-  require_config PINCTRL_MT8163 y
-  require_config MTK_MT8163_CONSYS y
-  require_config MTK_COMBO_WIFI y
-  require_config LEDS_CLASS_MULTICOLOR y
-  require_config LEDS_IS31FL32XX y
-  require_config MTK_MT8163_BLUEZ_HCI y
-  # Full-parity board closure: PMIC/reset/RTC/input/sensors/LEDs plus the
-  # feature-payload and discovery primitives used by production services.
-  require_config MFD_MT6397 y
-  require_config REGULATOR_MT6323 y
-  require_config POWER_RESET_MT6323 y
-  require_config RTC_DRV_MT6397 y
-  require_config KEYBOARD_MTK_PMIC y
-  require_config PWM_MEDIATEK y
-  require_config NVMEM_MTK_EFUSE y
-  require_config IIO_ST_LSM6DSX y
-  require_config AMZ_PRIVACY y
-  require_config LEDS_MT6323 y
-  require_config FILE_LOCKING y
-  require_config INOTIFY_USER y
-  require_config IP_MULTICAST y
-  require_config BLK_DEV_LOOP y
-  require_config SQUASHFS_LZ4 y
+  if [[ "$KERNEL_ARCH" == arm ]]; then
+    require_config USB_CONFIGFS_RNDIS y
+    require_config PINCTRL_MT8163 y
+    require_config MTK_MT8163_CONSYS y
+    require_config MTK_COMBO_WIFI y
+    require_config LEDS_CLASS_MULTICOLOR y
+    require_config LEDS_IS31FL32XX y
+    require_config MTK_MT8163_BLUEZ_HCI y
+    # Full-parity board closure: PMIC/reset/RTC/input/sensors/LEDs plus the
+    # feature-payload and discovery primitives used by production services.
+    require_config MFD_MT6397 y
+    require_config REGULATOR_MT6323 y
+    require_config POWER_RESET_MT6323 y
+    require_config RTC_DRV_MT6397 y
+    require_config KEYBOARD_MTK_PMIC y
+    require_config PWM_MEDIATEK y
+    require_config NVMEM_MTK_EFUSE y
+    require_config IIO_ST_LSM6DSX y
+    require_config AMZ_PRIVACY y
+    require_config LEDS_MT6323 y
+    require_config FILE_LOCKING y
+    require_config INOTIFY_USER y
+    require_config IP_MULTICAST y
+    require_config BLK_DEV_LOOP y
+    require_config SQUASHFS_LZ4 y
+  fi
 else
   require_config USB_CONFIGFS y
   require_config USB_CONFIGFS_F_FS y
 fi
-require_config AEABI y
-if grep -qxF 'CONFIG_USB_MTK_HDRC=y' "$KERNEL_OUT/.config"; then
-  require_config OABI_COMPAT y
+if [[ "$KERNEL_ARCH" == arm ]]; then
+  require_config AEABI y
+  if grep -qxF 'CONFIG_USB_MTK_HDRC=y' "$KERNEL_OUT/.config"; then
+    require_config OABI_COMPAT y
+  fi
 fi
 if (( recovery_marker_kconfig )); then
   if [[ "$IMAGE_PROFILE" == development ]]; then
@@ -949,8 +1007,9 @@ if (( recovery_marker_kconfig )); then
     exit 1
   fi
 fi
+if [[ "$KERNEL_ARCH" == arm ]]; then
 # The Amazon MT8163 machine moved from the vendor 3.18 symbol to the
-# 6.1 SPI/topology symbols.  Require both the machine and its transport.
+# 6.1/6.18 SPI/topology symbols.  Require both the machine and its transport.
 require_any_config y MT_SND_SOC_8163_AMZN SND_SOC_MT8163_RADAR_PUFFIN
 require_any_config y MT_SND_SOC_8163_AMZN SND_SOC_AMZN_MT8163_SPI_AUDIO
 require_config SND_SOC_8_MICS y
@@ -966,7 +1025,7 @@ if grep -q '^CONFIG_MT_SND_SOC_8163_AMZN_SPEAKER=y' "$KERNEL_OUT/.config"; then
   exit 1
 fi
 
-# The Radar-Puffin 6.1 machine driver must clear the mute bit in the actual
+# The Radar-Puffin 6.1/6.18 machine driver must clear the mute bit in the actual
 # headphone-driver gain registers. Page-1 registers 18/19 are line-out
 # gains; accepting those aliases would produce a bootable, enumerated ALSA
 # card that remains acoustically silent.
@@ -1017,7 +1076,7 @@ if [[ -f "$radar_machine_source" && -f "$radar_codec_header" &&
     exit 1
   }
   python3 "$radar_volume_contract"
-  # The accepted Linux 6.1 transport is duplicated stereo: the mono
+  # The accepted Linux 6.1/6.18 transport is duplicated stereo: the mono
   # programme is duplicated by userspace into L/R, and both physical HP
   # drivers must be unmuted.  The former MonoRight marker is obsolete and
   # would reject the production source that implements this policy.
@@ -1034,6 +1093,13 @@ if [[ -f "$radar_machine_source" && -f "$radar_codec_header" &&
   require_source_marker "$radar_afe_source" \
     'AFE_I06_TO_O04' 'DL1 right AFE route'
 fi
+fi
+
+# Kernel requirements that belong to one target come from its descriptor, so
+# the build selects a contract by target instead of inferring it from the arch.
+for requirement in "${KERNEL_REQUIRED_CONFIG[@]}"; do
+  require_config "${requirement%%=*}" "${requirement#*=}"
+done
 
 if grep -qxF 'CONFIG_USB_G_ANDROID=y' "$KERNEL_OUT/.config" &&
    grep -q '^CONFIG_USB_FUNCTIONFS=' "$KERNEL_OUT/.config"; then
@@ -1041,19 +1107,26 @@ if grep -qxF 'CONFIG_USB_G_ANDROID=y' "$KERNEL_OUT/.config" &&
   exit 1
 fi
 
-echo "=== building ARM32 zImage and Radar-Puffin DTB (-j$JOBS) ==="
-make -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH=arm CROSS_COMPILE="$CROSS" \
-  LD="${CROSS}ld.bfd" -j"$JOBS" zImage "$KERNEL_DTB_NAME"
+echo "=== building $KERNEL_ARCH zImage and $KERNEL_DTB_NAME (-j$JOBS) ==="
+# Pin the kernel's build identity (user, host, timestamp, build number) so
+# rebuilding the same commit with the same toolchain gives the same zImage.
+# Without this the version banner records the CI runner's hostname and the
+# wall clock, and a stable rebuild never matches the hardware-tested dev build.
+kernel_build_epoch="$(git -C "$KERNEL_SRC" log -1 --format=%ct HEAD)"
+KBUILD_BUILD_USER=libreecho KBUILD_BUILD_HOST=libreecho KBUILD_BUILD_VERSION=1 \
+KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$kernel_build_epoch" '+%a %b %e %H:%M:%S UTC %Y')" \
+make -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH="$KERNEL_ARCH" CROSS_COMPILE="$KERNEL_CROSS" \
+  LD="${KERNEL_CROSS}ld.bfd" -j"$JOBS" "$KERNEL_IMAGE_NAME" "$KERNEL_DTB_TARGET"
 
 ZIMAGE_BUILD="$KERNEL_OUT/arch/arm/boot/zImage"
 SYSMAP_BUILD="$KERNEL_OUT/System.map"
-KERNEL_DTB="$KERNEL_OUT/arch/arm/boot/dts/$KERNEL_DTB_NAME"
+KERNEL_DTB="$KERNEL_OUT/$KERNEL_DTS_SUBDIR/$KERNEL_DTB_NAME"
 [[ -f "$ZIMAGE_BUILD" && -f "$SYSMAP_BUILD" && -f "$KERNEL_DTB" ]] || {
   echo "ERROR: kernel or DTB outputs missing" >&2; exit 1;
 }
 DTB_VERIFIER="$TOOLS_DIR/verify_${DTB_VERIFIER_ID}_dtb.py"
 [[ -f "$DTB_VERIFIER" && ! -L "$DTB_VERIFIER" ]] || {
-  echo "ERROR: Radar-Puffin DTB verifier missing: $DTB_VERIFIER" >&2
+  echo "ERROR: target DTB verifier missing: $DTB_VERIFIER" >&2
   exit 1
 }
 python3 -B "$DTB_VERIFIER" --dtb "$KERNEL_DTB"
@@ -1138,7 +1211,7 @@ else
   cp -- "$ZIMAGE_BUILD" "$RUN/zImage"
   cp -- "$SYSMAP_BUILD" "$RUN/System.map"
 fi
-cp -- "$KERNEL_DTB" "$RUN/$KERNEL_DTB_NAME"
+cp -- "$KERNEL_DTB" "$RUN/$KERNEL_DTB_FILE"
 cp -- "$KERNEL_OUT/.config" "$RUN/kernel.config"
 kernel_config_sha="$(sha256sum "$RUN/kernel.config" | awk '{print $1}')"
 echo "kernel_config_sha256=$kernel_config_sha"
@@ -1891,9 +1964,9 @@ airplay_cache_key_args=(
   --value "payload_layout=v2" \
   --tree "platform-airplay=$TOOLS_DIR/airplay" \
   --value "airplay-sysroot=$AIRPLAY_SYSROOT_KEY" --tree "alsa-data=$AIRPLAY_ALSA_DATA" \
-  --file "nqptp-source=$INPUTS/nqptp-1.2.8.tar.gz" \
-  --file "shairport-source=$INPUTS/shairport-sync-5.1.tar.gz" \
-  --file "ffmpeg-source=$INPUTS/ffmpeg-6.1.1.tar.xz" \
+  --file "nqptp-source=$INPUTS/nqptp-1.2.9.tar.gz" \
+  --file "shairport-source=$INPUTS/shairport-sync-5.6.2.tar.gz" \
+  --file "ffmpeg-source=$INPUTS/ffmpeg-6.1.6.tar.xz" \
   --file "tinyalsa-source=$AIRPLAY_TINYALSA_ARCHIVE" \
   --file "airplay-cxx=$AIRPLAY_CXX" --file "host-plistutil=$AIRPLAY_PLISTUTIL" \
   --tree "host-lib=$AIRPLAY_HOST_LIB" \
@@ -1930,9 +2003,9 @@ if ! component_cache_restore airplay "$airplay_cache_key" "$AIRPLAY_STAGE"; then
   env "${airplay_build_env[@]}" \
     "LIBREECHO_AIRPLAY_RELINK_OUTPUT=$AIRPLAY_STAGE/airplay-relink" \
     "$AIRPLAY_BUILDER" \
-    "$INPUTS/nqptp-1.2.8.tar.gz" \
-    "$INPUTS/shairport-sync-5.1.tar.gz" \
-    "$INPUTS/ffmpeg-6.1.1.tar.xz" \
+    "$INPUTS/nqptp-1.2.9.tar.gz" \
+    "$INPUTS/shairport-sync-5.6.2.tar.gz" \
+    "$INPUTS/ffmpeg-6.1.6.tar.xz" \
     "$AIRPLAY_TINYALSA_ARCHIVE" \
     "$AIRPLAY_SYSROOT" "$AIRPLAY_STAGE/airplay" | tee "$RUN/airplay-build.log"
   require_relink_tree "$AIRPLAY_STAGE/airplay-relink" "AirPlay"
@@ -1971,6 +2044,31 @@ echo "dbus_daemon_sha256=$dbus_daemon_sha"
 echo "audio_producer_sha256=$audio_producer_sha"
 echo "audio_engine_sha256=$audio_engine_sha"
 
+echo "=== building the static ARM32 Sendspin player for the AirPlay 2 payload ==="
+# The pinned Sendspin sources arrive with the public inputs (archive hashes
+# verified, declared patches applied). Release builds must ship the player; a
+# private build without those inputs packages AirPlay 2 without it, which the
+# device reports as Sendspin unavailable.
+SENDSPIN_BUILDER="$TOOLS_DIR/sendspin/build_sendspind.sh"
+SENDSPIN_OUTPUT=
+if [[ -d "$INPUTS/sendspin-sdk" ]]; then
+  [[ -x "$SENDSPIN_BUILDER" ]] || {
+    echo "ERROR: Sendspin player builder is missing or not executable: $SENDSPIN_BUILDER" >&2
+    exit 1
+  }
+  SENDSPIN_OUTPUT="$RUN/components/sendspin"
+  rm -rf "$SENDSPIN_OUTPUT"
+  CROSS_PREFIX="$UI_CROSS" "$SENDSPIN_BUILDER" "$UI_SOURCE" "$INPUTS" "$SENDSPIN_OUTPUT" \
+    | tee "$RUN/sendspin-player-build.log"
+  sendspind_sha="$(sha256sum "$SENDSPIN_OUTPUT/libreecho-sendspind" | awk '{print $1}')"
+  echo "sendspind_sha256=$sendspind_sha"
+elif [[ "$PUBLIC_RELEASE_MODE" == 1 ]]; then
+  echo "ERROR: release build lacks the pinned Sendspin sources under $INPUTS" >&2
+  exit 1
+else
+  echo "WARNING: no Sendspin sources under $INPUTS; AirPlay 2 is packaged without the Sendspin player" >&2
+fi
+
 echo "=== packaging AirPlay 2 as an external feature payload ==="
 AIRPLAY_FEATURE_PACKAGER="$TOOLS_DIR/airplay/package_feature.sh"
 [[ -x "$AIRPLAY_FEATURE_PACKAGER" ]] || {
@@ -1984,7 +2082,8 @@ if [[ -n "$AIRPLAY_PAYLOAD_OVERRIDE" || -n "$AIRPLAY_MANIFEST_OVERRIDE" ]]; then
   adopt_feature_payload airplay2 "$AIRPLAY_PAYLOAD_OVERRIDE" "$AIRPLAY_MANIFEST_OVERRIDE" \
     "$AIRPLAY_PAYLOAD" "$AIRPLAY_FEATURE_MANIFEST" | tee "$RUN/airplay-feature-build.log"
 else
-  "$AIRPLAY_FEATURE_PACKAGER" "$AIRPLAY_OUTPUT" "$UI_BUNDLE" \
+  LIBREECHO_AIRPLAY_SENDSPIN="$SENDSPIN_OUTPUT" \
+    "$AIRPLAY_FEATURE_PACKAGER" "$AIRPLAY_OUTPUT" "$UI_BUNDLE" \
     "$AIRPLAY_PAYLOAD" "$AIRPLAY_FEATURE_MANIFEST" | tee "$RUN/airplay-feature-build.log"
 fi
 [[ -f "$AIRPLAY_PAYLOAD" && -f "$AIRPLAY_FEATURE_MANIFEST" ]] || {
@@ -2006,9 +2105,14 @@ TTS_FEATURE_PACKAGER="$TOOLS_DIR/tts/package_feature.sh"
 }
 TTS_PAYLOAD="$RUN/features/tts.squashfs"
 TTS_FEATURE_MANIFEST="$RUN/features/tts.manifest.json"
-"$TTS_FEATURE_PACKAGER" "$TTS_DAEMON" "$TTS_NORTHERN_MALE_MODEL" \
-  "$TTS_FEMALE_MODEL" "$TTS_TOKENS" "$TTS_ESPEAK_DATA" \
-  "$TTS_PAYLOAD" "$TTS_FEATURE_MANIFEST" | tee "$RUN/tts-feature-build.log"
+if [[ -n "$TTS_PAYLOAD_OVERRIDE" || -n "$TTS_MANIFEST_OVERRIDE" ]]; then
+  adopt_feature_payload tts "$TTS_PAYLOAD_OVERRIDE" "$TTS_MANIFEST_OVERRIDE" \
+    "$TTS_PAYLOAD" "$TTS_FEATURE_MANIFEST" | tee "$RUN/tts-feature-build.log"
+else
+  "$TTS_FEATURE_PACKAGER" "$TTS_DAEMON" "$TTS_NORTHERN_MALE_MODEL" \
+    "$TTS_FEMALE_MODEL" "$TTS_TOKENS" "$TTS_ESPEAK_DATA" \
+    "$TTS_PAYLOAD" "$TTS_FEATURE_MANIFEST" | tee "$RUN/tts-feature-build.log"
+fi
 [[ -f "$TTS_PAYLOAD" && -f "$TTS_FEATURE_MANIFEST" ]] || {
   echo "ERROR: TTS feature payload package is incomplete" >&2
   exit 1
@@ -2029,9 +2133,14 @@ WAKE_FEATURE_PACKAGER="$TOOLS_DIR/wakeword/package_feature.sh"
 }
 WAKE_PAYLOAD="$RUN/features/wakeword.squashfs"
 WAKE_FEATURE_MANIFEST="$RUN/features/wakeword.manifest.json"
-"$WAKE_FEATURE_PACKAGER" "$WAKE_DAEMON" "$WAKE_MEL_MODEL" \
-  "$WAKE_EMBEDDING_MODEL" "$WAKE_CLASSIFIER_MODEL" \
-  "$WAKE_PAYLOAD" "$WAKE_FEATURE_MANIFEST" | tee "$RUN/wakeword-feature-build.log"
+if [[ -n "$WAKEWORD_PAYLOAD_OVERRIDE" || -n "$WAKEWORD_MANIFEST_OVERRIDE" ]]; then
+  adopt_feature_payload wakeword "$WAKEWORD_PAYLOAD_OVERRIDE" "$WAKEWORD_MANIFEST_OVERRIDE" \
+    "$WAKE_PAYLOAD" "$WAKE_FEATURE_MANIFEST" | tee "$RUN/wakeword-feature-build.log"
+else
+  "$WAKE_FEATURE_PACKAGER" "$WAKE_DAEMON" "$WAKE_MEL_MODEL" \
+    "$WAKE_EMBEDDING_MODEL" "$WAKE_CLASSIFIER_MODEL" \
+    "$WAKE_PAYLOAD" "$WAKE_FEATURE_MANIFEST" | tee "$RUN/wakeword-feature-build.log"
+fi
 [[ -f "$WAKE_PAYLOAD" && -f "$WAKE_FEATURE_MANIFEST" ]] || {
   echo "ERROR: wakeword feature payload package is incomplete" >&2
   exit 1
@@ -2052,9 +2161,14 @@ STT_FEATURE_PACKAGER="$TOOLS_DIR/stt/package_feature.sh"
 }
 STT_PAYLOAD="$RUN/features/stt.squashfs"
 STT_FEATURE_MANIFEST="$RUN/features/stt.manifest.json"
-"$STT_FEATURE_PACKAGER" "$STT_DAEMON" "$STT_ENCODER" "$STT_DECODER" \
-  "$STT_JOINER" "$STT_TOKENS" "$STT_MODEL_LICENSE" \
-  "$STT_PAYLOAD" "$STT_FEATURE_MANIFEST" | tee "$RUN/stt-feature-build.log"
+if [[ -n "$STT_PAYLOAD_OVERRIDE" || -n "$STT_MANIFEST_OVERRIDE" ]]; then
+  adopt_feature_payload stt "$STT_PAYLOAD_OVERRIDE" "$STT_MANIFEST_OVERRIDE" \
+    "$STT_PAYLOAD" "$STT_FEATURE_MANIFEST" | tee "$RUN/stt-feature-build.log"
+else
+  "$STT_FEATURE_PACKAGER" "$STT_DAEMON" "$STT_ENCODER" "$STT_DECODER" \
+    "$STT_JOINER" "$STT_TOKENS" "$STT_MODEL_LICENSE" \
+    "$STT_PAYLOAD" "$STT_FEATURE_MANIFEST" | tee "$RUN/stt-feature-build.log"
+fi
 [[ -f "$STT_PAYLOAD" && -f "$STT_FEATURE_MANIFEST" ]] || {
   echo "ERROR: STT feature payload package is incomplete" >&2
   exit 1
@@ -2251,13 +2365,14 @@ TARGET=$1
 export LIBREECHO_TARGET="$TARGET"
 target_values="$(python3 -B "$PIPELINE/ci/validate-targets.py" --targets "$TARGET" --shell)"
 eval "$target_values"
+KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"
 run_id="$SHARED_RUN_ID"
 [[ "$TARGET" == "${selected_targets[0]}" ]] || run_id="$SHARED_RUN_ID-$TARGET"
 RUN="$RUNS/$run_id"
 COMPONENTS_MANIFEST="$RUN/components.json"
 BUILDER="$TOOLS_DIR/build_recovery_image.py"
 VERIFIER="$TOOLS_DIR/verify_recovery_image.py"
-IMAGE_DTB="$RUN/$KERNEL_DTB_NAME"
+IMAGE_DTB="$RUN/$KERNEL_DTB_FILE"
 IMAGE_DTB_SHA256="$dtbsha"
 echo "radar_puffin_dtb_sha256=$IMAGE_DTB_SHA256"
 echo "=== packaging canonical ARM32 recovery image ==="
@@ -2301,6 +2416,12 @@ python3 -B "$BUILDER" "${TARGET_TOOL_ARGS[@]}" \
 bootsha="$(sha256sum "$RUN/boot.img" | awk '{print $1}')"
 echo "=== independent image verification ==="
 platform_args "$VERIFIER"
+connectivity_verifier_args=()
+if [[ "$KERNEL_ARCH" == arm ]]; then
+  # The MT8163 WMT/connectivity bundle exists only in the arm32 kernel; an
+  # arm64 kernel uses its own Wi-Fi and Bluetooth stack.
+  connectivity_verifier_args=(--expected-connectivity-bundle mt8163-v181-stock-v1)
+fi
 python3 -B "$VERIFIER" "${TARGET_TOOL_ARGS[@]}" \
   --boot-envelope "$BOOT_ENVELOPE" \
   --zimage "$RUN/zImage" --expected-zimage-sha256 "$zsha" \
@@ -2329,7 +2450,7 @@ python3 -B "$VERIFIER" "${TARGET_TOOL_ARGS[@]}" \
   --expected-ui-manifest-sha256 "$ui_manifest_sha" \
   --expected-ui-commit "$ui_commit" --expected-ui-diff-sha256 "$ui_diff_sha" \
   "${ssh_verifier_args[@]}" \
-  --expected-connectivity-bundle mt8163-v181-stock-v1 | tee "$RUN/verify.log"
+  "${connectivity_verifier_args[@]}" | tee "$RUN/verify.log"
 
 USERDATA_TREE=
 userdata_manifest_sha=

@@ -18,7 +18,7 @@ else:
     from target_registry import DEFAULT, asset_prefix, load_target
 
 POINTER_ASSET = 'release-pointer-v3.txt'
-TAG = re.compile(r'radar-puffin-(?:build|nightly)-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16}')
+TAG = re.compile(r'(?:radar-puffin|libreecho)-(?:build|nightly)-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16}')
 
 
 def sha(path):

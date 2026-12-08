@@ -11,7 +11,7 @@ from pathlib import Path
 
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
-RELEASE_ID = re.compile(r"^radar-puffin-v[0-9]+\.[0-9]+\.[0-9]+$")
+RELEASE_ID = re.compile(r"^(?:radar-puffin|libreecho)-v[0-9]+\.[0-9]+\.[0-9]+$")
 RELEASE_SCOPES = {"commercially-unrestricted", "community-noncommercial"}
 
 
