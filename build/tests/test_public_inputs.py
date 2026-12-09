@@ -56,6 +56,13 @@ class PublicInputTests(unittest.TestCase):
             wpa["binary_sha256"],
             "43b2933a79dfdf0a000a21c4ccafc7333676e94b85e58033fdf33848146d8d30",
         )
+        lidar_wpa = wpa["target_variants"]["lidar"]
+        self.assertEqual(
+            lidar_wpa["binary_sha256"],
+            "5aab13db37827d0fc998f3193ec8e12badfbbaf864e90a69433882cbbcc84f0e",
+        )
+        self.assertIn("target_variants", pipeline)
+        self.assertIn('item["target_variants"]["lidar"]["binary_sha256"]', pipeline)
         self.assertIn("wpa_supplicant catalog identity mismatch", pipeline)
         self.assertIn(
             '--expected-wpa-supplicant-sha256 "$wpa_supplicant_sha"', pipeline

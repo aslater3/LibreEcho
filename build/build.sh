@@ -953,18 +953,26 @@ import json, sys
 components = json.load(open(sys.argv[1]))["components"]
 item = next(item for item in components if item["id"] == "wpa-supplicant")
 if sys.argv[2] == "lidar":
-    # The Lidar variant's binary identity exists only after a real Lidar
-    # release build, so its catalog record pins the config it compiles from.
-    print(item["target_variants"]["lidar"]["config_sha256"])
+    print(item["target_variants"]["lidar"]["binary_sha256"])
 else:
     print(item["binary_sha256"])
 PY
 )"
   if [[ "$TARGET" == lidar ]]; then
-    wpa_built_sha="$(sha256sum "$LIDAR_WPA_CONFIG" | awk '{print $1}')"
-  else
-    wpa_built_sha="$(sha256sum "$WPA_OUTPUT/wpa_supplicant" | awk '{print $1}')"
+    wpa_config_catalog_sha="$(python3 - "$PRODUCT_SRC/release/components.json" <<'PY'
+import json, sys
+components = json.load(open(sys.argv[1]))["components"]
+item = next(item for item in components if item["id"] == "wpa-supplicant")
+print(item["target_variants"]["lidar"]["config_sha256"])
+PY
+)"
+    wpa_config_built_sha="$(sha256sum "$LIDAR_WPA_CONFIG" | awk '{print $1}')"
+    [[ "$wpa_config_built_sha" == "$wpa_config_catalog_sha" ]] || {
+      echo "ERROR: wpa_supplicant config catalog identity mismatch: catalog=$wpa_config_catalog_sha built=$wpa_config_built_sha" >&2
+      exit 1
+    }
   fi
+  wpa_built_sha="$(sha256sum "$WPA_OUTPUT/wpa_supplicant" | awk '{print $1}')"
   [[ "$wpa_built_sha" == "$wpa_catalog_sha" ]] || {
     echo "ERROR: wpa_supplicant catalog identity mismatch: catalog=$wpa_catalog_sha built=$wpa_built_sha" >&2
     exit 1
