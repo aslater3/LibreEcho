@@ -91,6 +91,33 @@ class FetchStreamingTests(unittest.TestCase):
                     armhf.fetch("unused", tmp, family=aarch64.AARCH64, attempts=1)
                 self.assertEqual(list(Path(tmp).iterdir()), [])
 
+    def test_falls_back_to_launchpad_when_ubuntu_primary_fails(self):
+        body = b"deb-fallback-payload"
+        lock = {"archives": [{
+            "filename": "demo_1.0_amd64.deb",
+            "url": "https://snapshot.ubuntu.com/ubuntu/20261101T000000Z/pool/main/d/demo/demo_1.0_amd64.deb",
+            "size": len(body),
+            "sha256": hashlib.sha256(body).hexdigest(),
+        }]}
+        seen = []
+
+        def fake_urlopen(url, timeout=300):
+            seen.append(url)
+            if url.startswith("https://snapshot.ubuntu.com/"):
+                raise armhf.urllib.error.HTTPError(url, 503, "Service Unavailable", {}, None)
+            return self._Response(body)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(armhf, "load_lock", return_value=lock), \
+                mock.patch.object(armhf, "verify_archives", return_value=[]), \
+                mock.patch.object(armhf.urllib.request, "urlopen", side_effect=fake_urlopen):
+            self.assertEqual(armhf.fetch("unused", tmp, family=aarch64.AARCH64, attempts=1), [])
+            self.assertEqual((Path(tmp) / "demo_1.0_amd64.deb").read_bytes(), body)
+        self.assertEqual(seen, [
+            lock["archives"][0]["url"],
+            "https://launchpad.net/ubuntu/+archive/primary/+files/demo_1.0_amd64.deb",
+        ])
+
 
 class Aarch64ToolchainLockTests(unittest.TestCase):
     def test_lock_is_complete_and_pinned(self):

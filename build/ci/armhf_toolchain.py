@@ -1036,6 +1036,23 @@ def prefix_env(prefix, *, family: Family = ARMHF) -> dict:
     }
 
 
+UBUNTU_ARCHIVE_PREFIXES = (
+    "https://archive.ubuntu.com/ubuntu/pool/",
+    "https://snapshot.ubuntu.com/ubuntu/",
+)
+
+
+def _archive_urls(record: dict) -> list[str]:
+    """Return primary lock URL plus Launchpad fallback for Ubuntu archive packages."""
+    url = record["url"]
+    if url.startswith(UBUNTU_ARCHIVE_PREFIXES):
+        return [
+            url,
+            f"https://launchpad.net/ubuntu/+archive/primary/+files/{record['filename']}",
+        ]
+    return [url]
+
+
 def fetch(lock_path, archive_dir, *, family: Family = ARMHF,
           attempts: int = 3) -> list:
     """Download every locked archive and re-hash it; never returns unverified bytes.
@@ -1058,32 +1075,35 @@ def fetch(lock_path, archive_dir, *, family: Family = ARMHF,
         part = destination.with_name(destination.name + ".part")
         last_error = None
         for attempt in range(1, attempts + 1):
-            try:
-                digest = hashlib.sha256()
-                written = 0
-                with urllib.request.urlopen(record["url"], timeout=300) as response:
-                    with open(part, "wb") as handle:
-                        while True:
-                            chunk = response.read(DOWNLOAD_CHUNK)
-                            if not chunk:
-                                break
-                            handle.write(chunk)
-                            digest.update(chunk)
-                            written += len(chunk)
-                if written != record["size"] or digest.hexdigest() != record["sha256"]:
-                    raise ToolchainError(
-                        f"downloaded archive does not match the lock: {record['filename']}")
-                os.replace(part, destination)
-                last_error = None
+            for url in _archive_urls(record):
+                try:
+                    digest = hashlib.sha256()
+                    written = 0
+                    with urllib.request.urlopen(url, timeout=300) as response:
+                        with open(part, "wb") as handle:
+                            while True:
+                                chunk = response.read(DOWNLOAD_CHUNK)
+                                if not chunk:
+                                    break
+                                handle.write(chunk)
+                                digest.update(chunk)
+                                written += len(chunk)
+                    if written != record["size"] or digest.hexdigest() != record["sha256"]:
+                        raise ToolchainError(
+                            f"downloaded archive does not match the lock: {record['filename']}")
+                    os.replace(part, destination)
+                    last_error = None
+                    break
+                except (ToolchainError, urllib.error.URLError, OSError, TimeoutError) as exc:
+                    last_error = exc
+                finally:
+                    # Also runs for KeyboardInterrupt: no half-written archive survives.
+                    if part.exists():
+                        part.unlink()
+            if last_error is None:
                 break
-            except (ToolchainError, urllib.error.URLError, OSError, TimeoutError) as exc:
-                last_error = exc
-            finally:
-                # Also runs for KeyboardInterrupt: no half-written archive survives.
-                if part.exists():
-                    part.unlink()
             if attempt < attempts:
-                time.sleep(2 * attempt)
+                time.sleep(min(5 * attempt, 15))
         if last_error is not None:
             raise ToolchainError(
                 f"archive download failed after {attempts} attempts: {record['filename']} ({last_error})")
