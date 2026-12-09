@@ -1598,7 +1598,10 @@ class LidarHardwareAcceptanceTests(unittest.TestCase):
     def test_unaccepted_target_is_refused_without_the_opt_in(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            with self.assertRaisesRegex(INSTALLER.InstallerError, "hardware acceptance"):
+            with mock.patch.object(INSTALLER, "require_host_commands"), \
+                 mock.patch.object(INSTALLER, "prepare_fastboot_tools",
+                                    return_value="fastboot"), \
+                 self.assertRaisesRegex(INSTALLER.InstallerError, "hardware acceptance"):
                 INSTALLER.one_shot(
                     None, None, cache_root=root / "cache", state_root=root / "state",
                     release_tag="libreecho-v0.1.0", execute_hardware=True, target="lidar")
