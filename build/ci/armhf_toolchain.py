@@ -545,7 +545,7 @@ def tree_manifest(root, *, exclude=(), root_is_held=False, family: Family = ARMH
     counts = {"files": 0, "directories": 0, "symlinks": 0}
     for current, dirnames, filenames in os.walk(root, followlinks=False):
         names = sorted(dirnames + filenames)
-        dirnames[:] = [d for d in dirnames if not (Path(current) / d).is_symlink()]
+        dirnames[:] = sorted(d for d in dirnames if not (Path(current) / d).is_symlink())
         for name in names:
             path = Path(current) / name
             relative = path.relative_to(root).as_posix()
@@ -558,22 +558,29 @@ def tree_manifest(root, *, exclude=(), root_is_held=False, family: Family = ARMH
                 _resolve_link_target(relative, target)
                 entries.append({"path": relative, "type": "l", "mode": mode,
                                 "target": target})
-                digest.update(f"L\0{relative}\0{mode:o}\0{target}\n".encode())
                 counts["symlinks"] += 1
             elif kind == "d":
                 entries.append({"path": relative, "type": "d", "mode": mode})
-                digest.update(f"D\0{relative}\0{mode:o}\n".encode())
                 counts["directories"] += 1
             else:
                 size = os.lstat(path).st_size
                 sha = sha256_file(path)
                 entries.append({"path": relative, "type": "f", "mode": mode,
                                 "size": size, "sha256": sha})
-                digest.update(f"F\0{relative}\0{mode:o}\0{size}\0{sha}\n".encode())
                 counts["files"] += 1
     if not entries:
         raise ToolchainError(f"prefix tree is empty: {root}")
     entries.sort(key=lambda item: item["path"])
+    for item in entries:
+        kind = item["type"]
+        if kind == "l":
+            digest.update(f"L\0{item['path']}\0{item['mode']:o}\0{item['target']}\n".encode())
+        elif kind == "d":
+            digest.update(f"D\0{item['path']}\0{item['mode']:o}\n".encode())
+        else:
+            digest.update(
+                f"F\0{item['path']}\0{item['mode']:o}\0{item['size']}\0{item['sha256']}\n".encode()
+            )
     return {"schema": family.tree_schema, "sha256": digest.hexdigest(), "entries": entries, **counts}
 
 
