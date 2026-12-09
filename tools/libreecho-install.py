@@ -3794,9 +3794,13 @@ def _fastboot_partition_size(fastboot_bin: str, serial: str, partition: str) -> 
 
 _KAERU_X_GPT_FIX_STEPS = (
     "Convert only the partition table with the Kaeru migration kit "
-    "(tools/radar-kaeru-migration), with LibreEcho running and ADB connected: first "
-    "./migrate.sh -s SERIAL --gpt-fix --dry-run, then ./migrate.sh -s SERIAL --gpt-fix --verify, "
-    "which leaves the unit in fastboot; then rerun one-shot with --reinstall and a new --install-id. "
+    "(tools/radar-kaeru-migration), using a kit that includes the issue #325 reboot guard "
+    "(LibreEcho #327; older kits reboot through the old OS and leave the unit unable to boot), "
+    "with LibreEcho running and ADB connected: first ./migrate.sh -s SERIAL --gpt-fix --dry-run, "
+    "then ./migrate.sh -s SERIAL --gpt-fix --verify, which ends with the unit in Kaeru fastboot. "
+    "Keep it there and rerun one-shot with --reinstall and a new --install-id from fastboot. "
+    "Do not use adb to reboot the running old LibreEcho to bootloader or fastboot, and do not boot "
+    "it again after the kit: the old OS overwrites the Kaeru chain in expdb (issue #325). "
     "This applies to the Echo 2nd Gen (radar_puffin) and the Echo Dot (biscuit); on an Echo Dot "
     "never run the kit's full boot-chain migration, which is for the Echo 2nd Gen only."
 )

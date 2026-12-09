@@ -11,6 +11,8 @@ import hashlib
 import importlib.util
 import json
 import re
+import tarfile
+import zipfile
 from pathlib import Path
 
 RELEASE_ID = re.compile(r"^(?:radar-puffin|libreecho)-v[0-9]+\.[0-9]+\.[0-9]+$")
@@ -27,12 +29,17 @@ PRIVATE_SERIAL_DEVICE = re.compile(r"/dev/tty(?:ACM|USB|S)[0-9]+(?:\b|$)")
 # shared release tooling never names a target.
 
 
+SKIP_DIRS = {".git", "__pycache__"}
+
+
 def _iter_artifacts(paths):
     """Yield the regular files among ``paths``, walking any directories."""
     for path in paths:
         path = Path(path)
         if path.is_dir():
             for child in sorted(path.rglob("*")):
+                if any(part in SKIP_DIRS for part in child.relative_to(path).parts):
+                    continue
                 if child.is_file() and not child.is_symlink():
                     yield child
         elif path.is_file() and not path.is_symlink():
@@ -86,6 +93,72 @@ def load_donor_manifest(
     return digests
 
 
+def _check_stream_donor(
+    stream, display_name: str, signatures, donor_digests: dict[str, str],
+) -> None:
+    """Check one raw byte stream against donor signatures and manifest digests."""
+    head = b""
+    digest = hashlib.sha256() if donor_digests else None
+    while True:
+        chunk = stream.read(1024 * 1024)
+        if not chunk:
+            break
+        if len(head) < 16:
+            head += chunk[:16 - len(head)]
+        if digest is not None:
+            digest.update(chunk)
+    for label, magic in signatures:
+        if head[:len(magic)] == magic:
+            raise SystemExit(
+                f"ERROR: donor-derived {label} signature in {display_name}; "
+                "do not publish a boot-chain image")
+    if digest is not None:
+        hex_digest = digest.hexdigest()
+        if hex_digest in donor_digests:
+            raise SystemExit(
+                f"ERROR: {display_name} matches donor artifact "
+                f"{donor_digests[hex_digest]!r} in the generator manifest; "
+                "do not publish it")
+
+
+def _check_archive_members(
+    path: Path, signatures, donor_digests: dict[str, str],
+) -> None:
+    """Inspect tar/ota/zip archive members so nested donor images cannot hide."""
+    if not signatures and not donor_digests:
+        return
+    if tarfile.is_tarfile(path):
+        try:
+            with tarfile.open(path, "r:*") as archive:
+                for member in archive:
+                    if not member.isfile():
+                        continue
+                    extracted = archive.extractfile(member)
+                    if extracted is None:
+                        continue
+                    with extracted:
+                        _check_stream_donor(
+                            extracted, f"{path.name}:{member.name}",
+                            signatures, donor_digests)
+        except (OSError, tarfile.TarError) as error:
+            raise SystemExit(
+                f"ERROR: cannot inspect release archive {path}: {error}")
+        return
+    if zipfile.is_zipfile(path):
+        try:
+            with zipfile.ZipFile(path, "r") as archive:
+                for info in archive.infolist():
+                    if info.is_dir():
+                        continue
+                    with archive.open(info, "r") as extracted:
+                        _check_stream_donor(
+                            extracted, f"{path.name}:{info.filename}",
+                            signatures, donor_digests)
+        except (OSError, zipfile.BadZipFile) as error:
+            raise SystemExit(
+                f"ERROR: cannot inspect release archive {path}: {error}")
+
+
 def reject_donor_derived_artifacts(
     paths, donor_manifest: Path | None = None, *,
     digests: dict[str, str] | None = None, rules=None,
@@ -97,7 +170,8 @@ def reject_donor_derived_artifacts(
     its ``DONOR_MANIFEST_SCHEMA`` constrains the generator manifest, and its
     optional ``check_artifacts`` hook may return further failure messages.
     Digests from the generator manifest are always refused.
-    ``paths`` may name directories, which are walked for regular files.
+    ``paths`` may name directories, which are walked for regular files (excluding
+    ``.git`` and ``__pycache__``), and tar/zip archives are inspected per member.
     ``digests`` may supply already-computed sha256 values keyed by ``str(path)``
     so a caller does not hash an artifact twice.
     """
@@ -123,16 +197,16 @@ def reject_donor_derived_artifacts(
                     raise SystemExit(
                         f"ERROR: donor-derived {label} signature in {path.name}; "
                         "do not publish a boot-chain image")
-        if not donor_digests:
-            continue
-        digest = (digests or {}).get(str(path))
-        if digest is None:
-            digest = sha256(path)
-        if digest in donor_digests:
-            raise SystemExit(
-                f"ERROR: {path.name} matches donor artifact "
-                f"{donor_digests[digest]!r} in the generator manifest; "
-                "do not publish it")
+        if donor_digests:
+            digest = (digests or {}).get(str(path))
+            if digest is None:
+                digest = sha256(path)
+            if digest in donor_digests:
+                raise SystemExit(
+                    f"ERROR: {path.name} matches donor artifact "
+                    f"{donor_digests[digest]!r} in the generator manifest; "
+                    "do not publish it")
+        _check_archive_members(path, signatures, donor_digests)
 
 
 def sha256(path: Path) -> str:
