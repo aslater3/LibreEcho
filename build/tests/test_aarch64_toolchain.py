@@ -146,6 +146,32 @@ class Aarch64ToolchainLockTests(unittest.TestCase):
         self.assertEqual(armhf_env["CROSS_PREFIX"],
                          "/prefix/usr/bin/arm-linux-gnueabihf-")
 
+    def test_tree_manifest_is_independent_of_walk_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for sub in ("a/nested", "b", "c/deep"):
+                (root / sub).mkdir(parents=True)
+                (root / sub / "file.txt").write_text(f"payload-{sub}\n")
+            (root / "c" / "link").symlink_to("deep/file.txt")
+            normal = armhf.tree_manifest(root, family=aarch64.AARCH64)
+
+            real_walk = armhf.os.walk
+
+            def reversed_walk(top, *, followlinks=False):
+                walked = list(real_walk(top, followlinks=followlinks))
+                for current, dirnames, filenames in walked:
+                    dirnames.reverse()
+                    filenames.reverse()
+                yield walked[0]
+                for item in reversed(walked[1:]):
+                    yield item
+
+            with mock.patch.object(armhf.os, "walk", side_effect=reversed_walk):
+                reordered = armhf.tree_manifest(root, family=aarch64.AARCH64)
+
+        self.assertEqual(normal["sha256"], reordered["sha256"])
+        self.assertEqual(normal["entries"], reordered["entries"])
+
     @unittest.skipUnless(REAL_ARCHIVES, "set AARCH64_TOOLCHAIN_ARCHIVE_DIR for a real run")
     def test_real_archives_stage_and_verify(self):
         with self.subTest(archives=REAL_ARCHIVES):
