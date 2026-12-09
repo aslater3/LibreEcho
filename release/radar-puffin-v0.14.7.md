@@ -130,7 +130,11 @@ says what was tested on which model.
     `generation_not_assembled` instead of a misleading manifest error
     (LibreEcho-Platform #364).
   - after a successful update, the update status no longer reports an
-    earlier failed update as the current one (LibreEcho-Platform #366).
+    earlier failed update as the current one (LibreEcho-Platform #366);
+  - pinned-layout OTA updates now always target slot A with a two-phase backup
+    bracket and bind the running boot image identity before confirming, fixing
+    updates on slot-following pinned bootloaders (LibreEcho-Platform #370,
+    fixes Product #441).
 
 ## Upgrading
 
@@ -158,6 +162,12 @@ says what was tested on which model.
   not already downloaded through **Check for updates**. The reason is now
   reported correctly (see Fixes). Install with **Check for updates** on the
   Stable or Dev channel instead.
+- **900-character multi-phrase announcements on slow on-device voices:** while
+  the announce buffer accepts up to 900 characters, a multi-phrase 900-character
+  spoken request tested with on-device TTS (`southern-female` on Echo Dot) hit
+  `ttsd`'s 5-second inter-phrase streaming gap timeout while synthesizing the
+  second phrase (`announce-900` failed on build `build-87596ea-6223ab76`; a
+  single-phrase 600-character announce completed).
 - **Voice turn without a reply:** when Home Assistant ends a voice turn without
   replying, the ring stays on *thinking* for up to two minutes
   (LibreEcho-UI #541).
@@ -174,4 +184,30 @@ says what was tested on which model.
 
 ## Validation
 
-_Hardware OTA pass on Echo 2nd Gen (radar) and Echo Dot 2nd Gen pending._
+Tested on Echo Dot 2nd Gen (`biscuit`) against `build-87596ea-6223ab76`
+(`release/0.14.7`, 36 tracked items):
+
+- **Echo Dot 2nd Gen (`biscuit`):** **27 passed**, **1 failed**, **3 n/a**,
+  **5 pending**.
+  - **Passed:** signed OTA from superseded `0.14.7` (`1fc37a04` `slot=a` → `slot=b`),
+    Live `#441` / `Platform#370` `b → a` and steady-state `a → a` transitions with
+    `boot_store_mode=fixed-a`, running `/etc/libreecho/boot-image-id` matching
+    `boot.img`, second normal reboot persistence, smoke, boot-paths, kernel timers
+    and non-RT capture workers, short-cue unclipped capture, 11 dB alarm cue gain,
+    HA timer dismiss via Action button, AirPlay metadata CPU and mDNS restart
+    deferral, runtime mDNS rename, serial-less fallback hostname host test,
+    radio XML titles, media duck level, directional listening ring, Aurora idle
+    cycle, German UI strings, OTA status history, manual-upload
+    `generation_not_assembled`, WebUI voice-engine / alarm-picker + snooze /
+    voice-mode / timezone / simulation (`501`) / wall-clock / device-name /
+    setup-firmware checks.
+  - **Failed:** `announce-900` (`UI#617` — `audiod` accepted 900 chars, `ttsd`
+    hit the 5 s inter-phrase streaming gap timeout on phrase 2/2 with
+    `southern-female`; see [Known issues](#known-issues)).
+  - **N/A:** `bt-discoverable` (Bluetooth kept off by owner choice), plus
+    `sendspin-media` and `sendspin-stale` on local Dot (verified separately by
+    external testers).
+  - **Pending on Dot:** `ha-ring-colours`, `ha-audio-settings` (require live HA
+    voice turn), `network`, and human-assisted `bt-delay` / `bt-windows`.
+- **Echo 2nd Gen (`radar_puffin`):** candidate OTA validation pending (`radar`
+  test unit offline during this pass).
