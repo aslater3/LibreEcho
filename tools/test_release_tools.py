@@ -1065,6 +1065,47 @@ class LidarChainBuildTests(unittest.TestCase):
             with self.assertRaisesRegex(INSTALLER.InstallerError, "expected"):
                 INSTALLER._fetch_lidar_source("kaeru", Path(temporary) / "kaeru")
 
+    def test_chain_sources_and_requirements_are_mirrored_and_hash_pinned(self):
+        for name, spec in INSTALLER.LIDAR_CHAIN_SOURCES.items():
+            self.assertTrue(
+                spec["url"].startswith("https://github.com/aslater3/"),
+                f"{name} URL must point to aslater3 mirror: {spec['url']}",
+            )
+            self.assertRegex(spec["commit"], r"^[0-9a-f]{40}$")
+        self.assertIn("liblk", INSTALLER.LIDAR_CHAIN_SOURCES)
+        for req in INSTALLER.LIDAR_CHAIN_REQUIREMENTS:
+            self.assertIn("--hash=sha256:", req)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            build_root = Path(temporary)
+            purelib = build_root / "purelib"
+            liblk_checkout = build_root / "liblk-src"
+            (liblk_checkout / "liblk").mkdir(parents=True)
+            (liblk_checkout / "liblk" / "__init__.py").write_text("# liblk\n")
+            calls = []
+
+            def fake_run(argv, timeout, *, check=True, cwd=None, stdin=None, env=None):
+                calls.append(argv)
+                if len(argv) >= 4 and argv[1:3] == ["-m", "venv"]:
+                    Path(argv[3]).mkdir(parents=True, exist_ok=True)
+                if len(argv) >= 2 and argv[1] == "-c":
+                    return subprocess.CompletedProcess(argv, 0, str(purelib) + "\n", "")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with mock.patch.object(INSTALLER, "_run_command", side_effect=fake_run), \
+                 mock.patch.object(INSTALLER, "_fetch_lidar_source",
+                                    return_value=liblk_checkout) as fetch_mock:
+                venv = INSTALLER.lidar_chain_venv(build_root)
+
+            fetch_mock.assert_called_once()
+            self.assertEqual(fetch_mock.call_args.args[0], "liblk")
+            pip_calls = [c for c in calls if "pip" in c]
+            self.assertEqual(len(pip_calls), 1)
+            self.assertIn("--require-hashes", pip_calls[0])
+            self.assertIn("--no-deps", pip_calls[0])
+            self.assertTrue((purelib / "liblk" / "__init__.py").is_file())
+            self.assertTrue((venv / "libreecho-requirements.txt").is_file())
+
     def _build(self, root, *, boot0):
         chain = root / "chain"
         (chain / "build").mkdir(parents=True)

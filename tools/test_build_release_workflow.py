@@ -711,7 +711,7 @@ class Tests(unittest.TestCase):
   # provenance identity to the recovery-image builder and independent verifier.
   marker = '=== verifying the shared mDNS discovery runtime contract ==='
   self.assertIn(marker, B)
-  contract = B[B.index(marker):B.index('BUILDER="$TOOLS_DIR/build_recovery_image.py"', B.index(marker))]
+  contract = B[B.index(marker):B.index('BUILDER="$IMAGE_TOOLS_DIR/build_recovery_image.py"', B.index(marker))]
   self.assertNotIn('FEATURES_ENABLED', contract)
   self.assertIn('mdns-runtime-verify.log', contract)
   self.assertIn('mdns-runtime-provenance.json', contract)

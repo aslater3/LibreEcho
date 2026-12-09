@@ -305,24 +305,41 @@ LIDAR_DONOR_REPORT = RELEASE_REPOSITORY + "/issues/394"
 # cannot change the bytes that end up in Kaeru or Koboreru.
 LIDAR_CHAIN_SOURCES = {
     "kaeru": {
-        "url": "https://github.com/TomGrozev/kaeru.git",
+        "url": "https://github.com/aslater3/kaeru.git",
         "commit": "d3a538be5acc1e72e2e67c454d4d7071e4db8891",
     },
     "amonet-koboreru": {
-        "url": "https://github.com/TomGrozev/amonet-koboreru.git",
+        "url": "https://github.com/aslater3/amonet-koboreru.git",
         "commit": "b31c0843e60dc1ad3df1dd35958df79c84e8b205",
     },
     "amonet": {
-        "url": "https://github.com/TomGrozev/amonet.git",
+        "url": "https://github.com/aslater3/amonet.git",
         "commit": "8d752eb75ef509a8e8495ee283d869658f4e9ee9",
     },
+    "liblk": {
+        "url": "https://github.com/aslater3/liblk.git",
+        "commit": "75c8f14f16457b6c53d950d18d1ed7d2a665bed6",
+    },
 }
-# Kaeru's utils/requirements.txt with every version fixed; liblk has no release
-# tags, so it is pinned to its default-branch head.
+# Kaeru's utils/requirements.txt with every PyPI dependency version- and
+# hash-pinned; liblk has no PyPI release and is fetched by pinned commit from
+# LIDAR_CHAIN_SOURCES['liblk'] without invoking unpinned build dependencies.
 LIDAR_CHAIN_REQUIREMENTS = (
-    "capstone==5.0.6",
-    "pyasn1==0.6.5",
-    "liblk @ git+https://github.com/R0rt1z2/liblk.git@75c8f14f16457b6c53d950d18d1ed7d2a665bed6",
+    "capstone==5.0.6 "
+    "--hash=sha256:0bca16e1c3ca1b928df6103b3889dcb6df7b05392d75a0b7af3508798148b899 "
+    "--hash=sha256:539191906a34ad1c573ec12b787b2caf154ea41175db6ded9def00aea8151099 "
+    "--hash=sha256:e0b87b283905e4fc43635ca04cf26f4a5d9e8375852e5464d38938f3a28c207a "
+    "--hash=sha256:fa7892f0c89455078c18f07d2d309fb07baa53061b8f9a63db1ea00d41a46726 "
+    "--hash=sha256:0358855773100bb91ae6681fabce7299df83156945ba943f6211061a592c54a6 "
+    "--hash=sha256:667d6466dab1522fa5e9659be5cf1aca83e4fc3da7d15d0e5e6047f71fb46c4a "
+    "--hash=sha256:45c0e25500dd8d283d3b70f2e10cebfec93ab8bdaf6af9a763a0a999b4705891 "
+    "--hash=sha256:22f1f2f118f8fa1d1c5c90bca90e75864d55e16349b3c03aaea0e86b4a45d2a9 "
+    "--hash=sha256:bc23cf634f51d0e53bdd04ea53ccfff7fc9060dfe58dff1e1b260ce40e5538ff "
+    "--hash=sha256:761c3deae00b22ac697081cdae1383bb90659dd0d79387a09cf5bdbb22b17064 "
+    "--hash=sha256:b11a87d67751b006b9b44428d59c99512e6d6c89cf7dff8cdd92d9065628b5a0",
+    "pyasn1==0.6.5 "
+    "--hash=sha256:4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587 "
+    "--hash=sha256:6b11616a6bcf3a40e635f082bb232fa57b5e0dd7f517bd7ddd69ec3794508a47",
 )
 # Kaeru's Makefile defaults to Debian's arm-linux-gnueabihf- prefix; the pinned
 # Arm GNU Toolchain spells the same interpreter arm-none-linux-gnueabihf-.
@@ -1888,7 +1905,8 @@ def _fetch_lidar_source(name: str, destination: Path, *, timeout: float = 600) -
 def lidar_chain_venv(build_root: Path, *, timeout: float = 1200) -> Path:
     """A private venv with Kaeru's and Koboreru's pinned Python packages."""
     venv = build_root / "venv"
-    wanted = "\n".join(LIDAR_CHAIN_REQUIREMENTS) + "\n"
+    reqs_text = "\n".join(LIDAR_CHAIN_REQUIREMENTS) + "\n"
+    wanted = reqs_text + f"# liblk={LIDAR_CHAIN_SOURCES['liblk']['commit']}\n"
     receipt = venv / "libreecho-requirements.txt"
     if ((venv / "bin" / "python").is_file() and receipt.is_file()
             and receipt.read_text(encoding="utf-8") == wanted):
@@ -1902,10 +1920,22 @@ def lidar_chain_venv(build_root: Path, *, timeout: float = 1200) -> Path:
             "HOST PREFLIGHT: python3 cannot create a virtualenv for the Lidar "
             "chain helpers; install python3-venv and pip") from error
     requirements = build_root / "requirements.txt"
-    requirements.write_text(wanted, encoding="utf-8")
+    requirements.write_text(reqs_text, encoding="utf-8")
     _run_command([str(venv / "bin" / "python"), "-m", "pip", "install",
-                  "--disable-pip-version-check", "--requirement",
-                  str(requirements)], timeout)
+                  "--disable-pip-version-check", "--require-hashes", "--no-deps",
+                  "--requirement", str(requirements)], timeout)
+    liblk_src = _fetch_lidar_source("liblk", build_root / "liblk", timeout=timeout)
+    purelib = _run_command(
+        [str(venv / "bin" / "python"), "-c",
+         "import sysconfig; print(sysconfig.get_path('purelib'))"],
+        60).stdout.strip()
+    if not purelib:
+        raise InstallerError("HOST PREFLIGHT: cannot locate purelib in Lidar chain venv")
+    dest_pkg = Path(purelib) / "liblk"
+    if dest_pkg.exists():
+        shutil.rmtree(dest_pkg)
+    dest_pkg.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(liblk_src / "liblk", dest_pkg)
     receipt.write_text(wanted, encoding="utf-8")
     return venv
 
