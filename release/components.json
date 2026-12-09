@@ -140,7 +140,8 @@
       "target_variants": {
         "lidar": {
           "config": "tools/mt8167-arm64/wpa-supplicant/wpa_supplicant-2.10.config",
-          "config_sha256": "a1b9aebbe33d0dcd51cbda51d69f9fa2945a0e5ee18ba5e4aa495a28325e0bb6"
+          "config_sha256": "a1b9aebbe33d0dcd51cbda51d69f9fa2945a0e5ee18ba5e4aa495a28325e0bb6",
+          "binary_sha256": "5aab13db37827d0fc998f3193ec8e12badfbbaf864e90a69433882cbbcc84f0e"
         }
       }
     },
