@@ -84,9 +84,10 @@ says what was tested on which model.
   average or leaves a kernel worker running in real-time mode (LibreEcho-Linux
   #26, with #14, #15 and #16, by @elsbrock).
 - **Home Assistant (ESPHome):**
-  - announcements up to 900 characters are spoken in full; text that is
-    refused is logged instead of silently dropped (LibreEcho-UI #617, fixes
-    LibreEcho-UI #542). This was a known issue in 0.14.6;
+  - announcements up to 900 characters are accepted instead of silently
+    dropped, and refused text is logged (LibreEcho-UI #617, fixes
+    LibreEcho-UI #542; see [Known issues](#known-issues) for multi-phrase
+    on-device voices). This was a known issue in 0.14.6;
   - the saved ring colours are used during Home Assistant voice turns
     (LibreEcho-UI #555, thanks @dufenmiao);
   - voice requests now send the audio settings that newer Home Assistant
