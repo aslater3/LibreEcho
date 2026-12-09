@@ -20,7 +20,7 @@ EXPECTED = {
     'mt8163-arm32': {'soc': 'mt8163', 'kernel_arch': 'arm', 'userspace_arch': 'arm32',
                      'targets': ['radar_puffin', 'biscuit'], 'enabled': True},
     'mt8167-arm64': {'soc': 'mt8167', 'kernel_arch': 'arm64', 'userspace_arch': 'arm32',
-                     'targets': [], 'enabled': True},
+                     'targets': ['lidar'], 'enabled': True},
 }
 
 
@@ -41,10 +41,11 @@ class BuildFamilyRegistryTests(unittest.TestCase):
             self.assertNotIn('build_family', descriptor, target)
 
     def test_every_target_resolves_to_one_family(self):
-        for target in reg.KNOWN_TARGETS:
-            self.assertEqual(fam.family_of(target), 'mt8163-arm32')
+        for target, family in (('radar_puffin', 'mt8163-arm32'), ('biscuit', 'mt8163-arm32'),
+                               ('lidar', 'mt8167-arm64')):
+            self.assertEqual(fam.family_of(target), family)
         self.assertEqual(fam.targets_of('mt8163-arm32'), ['radar_puffin', 'biscuit'])
-        self.assertEqual(fam.targets_of('mt8167-arm64'), [])
+        self.assertEqual(fam.targets_of('mt8167-arm64'), ['lidar'])
         self.assertEqual(fam.families_for('biscuit,radar_puffin'), {'mt8163-arm32': ['biscuit', 'radar_puffin']})
         with self.assertRaises(ValueError): fam.targets_of('mt9999-arm64')
 
@@ -61,7 +62,7 @@ class BuildFamilyRegistryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fam.check_families(families, raw_descriptors())
         families = copy.deepcopy(EXPECTED)
-        families['mt8163-arm32']['userspace_arch'] = 'armhf'
+        families['mt8163-arm32']['kernel_arch'] = 'arm64'
         with self.assertRaises(ValueError):
             fam.check_families(families, raw_descriptors())
 
@@ -85,7 +86,7 @@ class BuildFamilyRegistryTests(unittest.TestCase):
 
     def test_unknown_target_in_family_refused(self):
         families = copy.deepcopy(EXPECTED)
-        families['mt8167-arm64']['targets'] = ['lidar']
+        families['mt8167-arm64']['targets'] = ['sonar']
         with self.assertRaisesRegex(ValueError, 'unknown target'):
             fam.check_families(families, raw_descriptors())
 
@@ -116,7 +117,8 @@ class BuildFamilyRegistryTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout), {'families': {'mt8163-arm32': ['radar_puffin', 'biscuit']}})
         result = subprocess.run([sys.executable, str(script), '--families', '--targets', 'lidar'],
                                 capture_output=True, text=True, timeout=60)
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {'families': {'mt8167-arm64': ['lidar']}})
 
 
 if __name__ == '__main__':

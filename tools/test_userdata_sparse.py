@@ -176,6 +176,27 @@ class UserdataSparseTests(unittest.TestCase):
                 INSTALLER._write_userdata_sparse(raw, sparse, blocks * 4096, report(blocks, ((blocks - 1, blocks - 1),)))
             self.assertFalse(sparse.exists())
 
+    def test_lidar_budget_covers_mkfs_allocation(self):
+        # A Lidar userdata's inode tables and journal allocate more than the
+        # shared 64 MiB budget; the Lidar budget must cover that image.
+        blocks = (70 * 1024 * 1024) // 4096
+        metadata = report(blocks, ((blocks - 1, blocks - 1),))
+        with tempfile.TemporaryDirectory() as temporary:
+            raw, sparse = Path(temporary) / "raw", Path(temporary) / "sparse"
+            with raw.open("wb") as stream:
+                stream.truncate(blocks * 4096)
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "write budget"):
+                INSTALLER._write_userdata_sparse(raw, sparse, blocks * 4096, metadata)
+            self.assertFalse(sparse.exists())
+            self.assertEqual(INSTALLER._userdata_write_budget("lidar"), 256 * 1024 * 1024)
+            self.assertEqual(INSTALLER._userdata_write_budget("radar_puffin"), 64 * 1024 * 1024)
+            budget = INSTALLER._userdata_write_budget("lidar")
+            count = INSTALLER._write_userdata_sparse(raw, sparse, blocks * 4096, metadata, budget)
+            self.assertGreater(count, INSTALLER.USERDATA_WRITE_BUDGET_BYTES)
+            self.assertEqual(INSTALLER._validate_android_sparse_image(sparse, blocks * 4096, budget), count)
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "program too much data"):
+                INSTALLER._validate_android_sparse_image(sparse, blocks * 4096)
+
     def test_original_guard_reproduces_reported_dense_sparse_failure(self):
         for size in (0x41380000, 0x41B80000):
             with self.subTest(size=hex(size)), tempfile.TemporaryDirectory() as temporary:

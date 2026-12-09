@@ -196,7 +196,7 @@ class WiringTests(unittest.TestCase):
     source = (ROOT / "tools/libreecho-install.py").read_text(encoding="utf-8")
 
     def test_cli_exposes_reconnect_and_opt_out(self) -> None:
-        self.assertIn('"continue-one-shot", "reconnect"))', self.source)
+        self.assertIn('"continue-one-shot", "reconnect", "lidar-restore"))', self.source)
         self.assertIn('"--no-wait-for-setup"', self.source)
         self.assertEqual(self.source.count("wait_for_setup=not args.no_wait_for_setup,"), 3)
 

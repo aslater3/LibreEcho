@@ -1373,6 +1373,25 @@ def stage(
         _stage_libplist_host_tools(output)
 
 
+def select_inputs(inventory: dict, targets: list[str] | None) -> dict:
+    """Return a copy of ``inventory`` limited to records that apply to ``targets``.
+
+    A record without a ``targets`` key applies to every build. A record with
+    one is staged only when at least one requested target is listed, so a
+    target-specific input never leaks into another target's public staging run.
+    With no requested targets the whole inventory is returned unchanged.
+    """
+    if not targets:
+        return inventory
+    wanted = set(targets)
+    selected = dict(inventory)
+    selected["inputs"] = [
+        record for record in inventory["inputs"]
+        if "targets" not in record or wanted.intersection(record["targets"])
+    ]
+    return selected
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
@@ -1392,8 +1411,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source-lock", type=Path,
                         help="the Platform SOURCE.lock that authenticates the patch mirror; "
                              "required when the inventory declares applied patches")
+    parser.add_argument("--targets",
+                        help="comma-separated build targets; stage only inputs tagged for "
+                             "one of them, plus untagged inputs")
     args = parser.parse_args(argv)
+    if args.feature and args.targets:
+        parser.error("--targets cannot be combined with --feature")
     data = load(args.inventory)
+    if args.targets:
+        requested = [name for name in args.targets.split(",") if name]
+        if not requested:
+            parser.error("--targets needs at least one target name")
+        data = select_inputs(data, requested)
     # A focused feature stage only concerns that feature's records, so unrelated
     # blocked inputs cannot veto it; the whole-inventory stage still checks all.
     targets = (

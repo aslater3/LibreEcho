@@ -15,14 +15,27 @@ tools/libreecho-install.py.sha256
 
 ## Supported targets
 
-| Target | Product string | Amonet archive | Accepted LK builds |
+| Target | Product string | Boot-chain input | Accepted LK builds |
 |---|---|---|---|
-| `radar_puffin` (Echo 2nd Gen) | `RADAR` | `amonet-radar-v1.0.0.zip` | `59779ca-20220524_183401`, `63cb91b-20221007_072309`, `63cb91b-20221007_073612` |
-| `biscuit` (Echo Dot 2nd Gen) | `BISCUIT` | `amonet-biscuit-v2.0.0.zip` | Any; `63cb91b-20221007_072309` uses its reviewed payload, other builds the default `fastbrick.img` |
+| `radar_puffin` (Echo 2nd Gen) | `RADAR` | `--amonet-zip` with `amonet-radar-v1.0.0.zip` | `59779ca-20220524_183401`, `63cb91b-20221007_072309`, `63cb91b-20221007_073612` |
+| `biscuit` (Echo Dot 2nd Gen) | `BISCUIT` | `--amonet-zip` with `amonet-biscuit-v2.0.0.zip` | Any; `63cb91b-20221007_072309` uses its reviewed payload, other builds the default `fastbrick.img` |
+| `lidar` (Echo Plus 2nd Gen, experimental) | `LIDAR` | `--build-lidar-chain` (builds from the unit's own donors) | Not applicable; the chain writer runs from BROM |
 
-The pinned archive and per-build payload digests are recorded in
-`release/amonet-pins.json` and embedded in the installer as `AMONET_PINS`. A
-test asserts the two never drift.
+Lidar is experimental: `release/targets/lidar.json` keeps
+`hardware_accepted: false` until the acceptance test passes on hardware. The
+web installer hides it; the CLI takes it only with an explicit `--target lidar`
+and `--accept-unaccepted-target` (and `--execute-hardware` for a real install).
+
+The pinned ZIP size and digest plus the per-build payload digests are recorded
+in `release/amonet-pins.json` and embedded in the installer as `AMONET_PINS`.
+A test asserts the two never drift. Lidar has no ZIP pin: the installer
+builds its chain on the host from the unit's own `lk_a`/`tee1` with
+`--build-lidar-chain` (pinned fork commits in `LIDAR_CHAIN_SOURCES`). It
+checks by file name and preloader digest, and the stock `lk_a`/`tee1`
+donors must match `release/lidar-donors.json` (embedded as `LIDAR_DONORS`).
+The host build needs the Arm GNU Toolchain 15.2.Rel1 (both
+`arm-none-linux-gnueabihf-` and `arm-none-eabi-`), `git`, `make` and `python3`
+with `venv` and `pip`; a missing program is refused before any clone.
 
 Biscuit accepts any LK build. The reviewed build `63cb91b-20221007_072309` uses
 its own payload. Any other build uses the archive's default `fastbrick.img`,
@@ -31,11 +44,21 @@ before any write.
 
 ## What `one-shot` does
 
-The installer starts from **stock fastboot**. There is no BROM short and no
-k32 launcher.
+The installer starts from **stock fastboot** on the Echo and Echo Dot. There
+is no BROM short and no k32 launcher. A stock Echo Plus 2nd Gen has no
+fastboot: with `--build-lidar-chain` the installer stages the pinned amonet
+BROM tools, backs up the chain, builds Kaeru and Koboreru from the unit's own
+donors, then runs `modules/lidar_chain.py` from the host chain directory over
+the MT8167 BROM and continues from Kaeru fastboot.
 
 ```text
 verify/download the Product release
+→ Lidar only, stock unit: stage the pinned amonet BROM tools,
+     back up the boot chain and prove a restore,
+     build Kaeru and Koboreru from the unit's own lk_a and tee1 (--build-lidar-chain)
+     run modules/lidar_chain.py from the MT8167 BROM,
+     require the final AMONET LIDAR CHAIN WRITTEN line,
+     wait for Kaeru fastboot reporting product LIDAR
 → check the device's fastboot product against the release target
 → if the bootloader is locked:
      select the payload for the device's lk_build_desc
@@ -95,7 +118,8 @@ installer leaves it intact.
 ### Unlock and the Amonet ZIP
 
 - If `fastboot getvar unlock_status` reports `true`, no brick write is needed
-  and `--amonet-zip` is not required.
+  and `--amonet-zip` is not required. This does not apply to a stock Echo Plus
+  2nd Gen, which has no fastboot and always needs `--build-lidar-chain`.
 - If the device is locked, pass the pinned archive:
 
   ```sh
@@ -120,12 +144,26 @@ installer leaves it intact.
   `/sys/class/block/*/uevent` (`PARTNAME=expdb`, exactly one match), and that
   partition holds the upstream LK header followed by the `kaeru` header at
   round8(512 + LK data size).
+- A stock Lidar needs the target named explicitly (`--target lidar`), because
+  there is no fastboot product to read before the chain install. The installer
+  builds Kaeru and Koboreru from the unit's own `lk_a` and `tee1` after the
+  backup, runs `modules/lidar_chain.py` from the host chain directory over the
+  MT8167 BROM, and refuses to continue unless it prints
+  `AMONET LIDAR CHAIN WRITTEN`. The writer writes Kaeru into `expdb`, Koboreru
+  into `tee1`, and the signed 2019 preloader into BOOT0 area 1 with sector 0
+  last; BOOT1 is never written.
+- The Lidar chain check reads `expdb[0:16]` over the fastboot USB interface, so
+  a Lidar one-shot needs `pyusb` on the host (`python-pyusb` on Arch,
+  `python3-usb` on Debian). It refuses before any flash write when it is
+  missing.
 - A fresh `one-shot` never discards an existing installation. An unresolved
   brick marker, or a completed or partly completed installation, stops the run
   and points to `continue-one-shot`. Use a new `--install-id` for a separate
   installation.
 - An explicit `--target` is threaded through the post-brick handoff and identity
-  check. It never stands in for an unreadable product.
+  check. It never stands in for an unreadable product; on a stock Echo Plus 2nd
+  Gen it names the model before fastboot exists, and the device is still checked
+  for `LIDAR` once Kaeru comes up.
 
 - The archive's SHA-256 and size must match the pin for the selected target.
   The payload's size and SHA-256 must match the pinned entry selected for the
@@ -137,7 +175,15 @@ installer leaves it intact.
   installer does not retry them.
 
 The Amonet ZIPs are community artifacts. LibreEcho does not redistribute them;
-you supply the exact file.
+you supply the exact file. The Echo Plus 2nd Gen takes no ZIP: the installer
+builds Kaeru and Koboreru from the unit's own `lk_a` and `tee1` at the pinned
+Kaeru and Koboreru commits and takes the signed 2019 preloader from your own
+BOOT0 backup when it matches the pinned digest. A unit is supported only when
+its BOOT0 holds the pinned 2019 preloader and its `lk_a` and `tee1` match a
+reviewed donor; no such unit has been confirmed yet. The installer checks the
+preloader against SHA-256
+`fb987ad9cd2af5e4d86e6476f1f154e555795d915d247a23110b80ed0363de45`
+and never downloads or hosts it.
 
 ## Host requirements
 
@@ -263,8 +309,11 @@ Filesystem-wide `Free blocks:` is a count, never a block address.
 
 Android `DONT_CARE` chunks cover only blocks ext4 marks free. Every allocated
 block, including zeroed inode tables, bitmaps and journal blocks, is emitted as
-`RAW`. No host filesystem hole support is required. The 64 MiB programmed-data
-limit, product identity checks, and exact two-layout allowlist are retained.
+`RAW`. No host filesystem hole support is required. The programmed-data limit
+is 64 MiB for Radar and Biscuit and 256 MiB for Lidar, whose ~5 GiB userdata
+allocates more than 64 MiB in inode tables and journal alone. Product identity
+checks and the exact two-layout allowlist are retained for Radar and Biscuit;
+Lidar accepts the live GPT userdata size inside the shared bounds.
 This initialisation is not a secure erase of unallocated old data.
 
 The corresponding Platform image must accept 2,137,088 and 2,153,472 sectors for

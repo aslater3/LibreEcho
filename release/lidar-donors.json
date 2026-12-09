@@ -1,0 +1,19 @@
+{
+  "schema": "libreecho-lidar-donors-v1",
+  "note": "Stock lk_a and tee1 are the donors Kaeru and Koboreru are built from. A donor must match one reviewed sha256 exactly; the installer refuses any other build. To have a new firmware version reviewed, open an issue with the firmware version and the digests only; never attach the dump, a path or a serial. Keep in sync with tools/libreecho-install.py LIDAR_DONORS (checked by tests).",
+  "report": "https://github.com/aslater3/LibreEcho/issues/394",
+  "donors": {
+    "lk_a": [
+      {
+        "sha256": "e1f541d1a793ca98d2d995f875d227998bd5ac6368e44d814f63a6515fff9d5c",
+        "firmware": "LK build 6f7225e-20230407_030004"
+      }
+    ],
+    "tee1": [
+      {
+        "sha256": "aa2b92914cf3dc8dcfebc958b99d752cb98bb20a79bf48570639587c838ad75e",
+        "firmware": "LK build 6f7225e-20230407_030004"
+      }
+    ]
+  }
+}

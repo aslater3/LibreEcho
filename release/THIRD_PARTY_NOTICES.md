@@ -150,7 +150,10 @@ upload or copy those bytes into public artifacts.
 
 Installer support remains available, but LibreEcho does not redistribute
 Amonet archives, signed Amazon boot-chain partitions, or user-specific wrapper
-images. The host-side installer accepts an owner-supplied upstream Amonet input,
+images. Radar and Biscuit take an owner-supplied upstream Amonet ZIP. The Echo
+Plus 2nd Gen (Lidar) has no ZIP: the owner builds Kaeru and Koboreru locally
+from the unit's own `lk_a` and `tee1` and supplies the signed 2019 preloader
+(which LibreEcho neither hosts nor links to a binary). The host-side installer
 credits the upstream Amonet/mtkclient contributors, preserves `system_a`,
 userdata and rollback by default, and records only LibreEcho-generated release
 artifacts in its SBOM.

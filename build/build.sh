@@ -99,13 +99,35 @@ AIRPLAY_TINYALSA_ARCHIVE="$INPUTS/tinyalsa-e43025bbf702eb7dd8edd48c1eb50530c60f1
 # The shared mDNS discovery runtime is a boot-contained dependency, not a
 # feature payload: Home Assistant discovery must work without an AirPlay
 # installation.  The hosted pipeline builds it from the exact package lock and
-# independently verifies it; these inputs are the verified runtime root, its
-# manifest identity, and the corresponding-source/notice provenance record.
-MDNS_RUNTIME_ROOT="${LIBREECHO_MDNS_RUNTIME_ROOT:?ERROR: set the verified shared mDNS runtime root}"
-MDNS_RUNTIME_SOURCE_MAP="${LIBREECHO_MDNS_RUNTIME_SOURCE_MAP:?ERROR: set the verified shared mDNS runtime provenance record}"
-MDNS_RUNTIME_MANIFEST_SHA256="${LIBREECHO_MDNS_RUNTIME_MANIFEST_SHA256:?ERROR: set the verified shared mDNS runtime manifest identity}"
+# independently verifies it. When these roots are not supplied, build.sh builds
+# the runtime itself from the same lock through ci/build-mdns-runtime.sh.
+MDNS_RUNTIME_ROOT="${LIBREECHO_MDNS_RUNTIME_ROOT:-}"
+MDNS_RUNTIME_SOURCE_MAP="${LIBREECHO_MDNS_RUNTIME_SOURCE_MAP:-}"
+MDNS_RUNTIME_MANIFEST_SHA256="${LIBREECHO_MDNS_RUNTIME_MANIFEST_SHA256:-}"
+MDNS_PACKAGE_ARCHIVES="${LIBREECHO_MDNS_PACKAGE_ARCHIVES:-}"
 MDNS_RUNTIME_LOCK="$PIPELINE/inputs/mdns-packages.lock.json"
 MDNS_RUNTIME_SOURCE_OFFERS="$PIPELINE/inputs/mdns-source-offers.json"
+# Without a caller-supplied verified runtime, build one from the same package
+# lock the hosted pipeline uses. A partial caller set is refused: a runtime
+# root, its provenance record and its manifest identity only mean something as
+# one triple.
+if [[ -z "$MDNS_RUNTIME_ROOT" && -z "$MDNS_RUNTIME_SOURCE_MAP" && \
+      -z "$MDNS_RUNTIME_MANIFEST_SHA256" ]]; then
+  echo "=== building the shared mDNS discovery runtime ==="
+  LIBREECHO_TOOLING_SRC="$TOOLING_SRC/tools" \
+    LIBREECHO_MDNS_PACKAGE_ARCHIVES="$MDNS_PACKAGE_ARCHIVES" \
+    "$PIPELINE/ci/build-mdns-runtime.sh" "$BUILD_ROOT/mdns-runtime" \
+    | tee "$GENERATED_ROOT/mdns-runtime-build.log"
+  # outputs.env sets the three LIBREECHO_MDNS_* variables for this shell.
+  . "$BUILD_ROOT/mdns-runtime/outputs.env"
+  MDNS_RUNTIME_ROOT="$LIBREECHO_MDNS_RUNTIME_ROOT"
+  MDNS_RUNTIME_SOURCE_MAP="$LIBREECHO_MDNS_RUNTIME_SOURCE_MAP"
+  MDNS_RUNTIME_MANIFEST_SHA256="$LIBREECHO_MDNS_RUNTIME_MANIFEST_SHA256"
+elif [[ -z "$MDNS_RUNTIME_ROOT" || -z "$MDNS_RUNTIME_SOURCE_MAP" || \
+        -z "$MDNS_RUNTIME_MANIFEST_SHA256" ]]; then
+  echo "ERROR: set LIBREECHO_MDNS_RUNTIME_ROOT, LIBREECHO_MDNS_RUNTIME_SOURCE_MAP and LIBREECHO_MDNS_RUNTIME_MANIFEST_SHA256 together, or none to build the runtime" >&2
+  exit 1
+fi
 UI_SOURCE="${LIBREECHO_UI_SRC:?ERROR: set LIBREECHO_UI_SRC explicitly}"
 UI_CROSS="${LIBREECHO_UI_CROSS:-/usr/bin/arm-linux-gnueabihf-}"
 CORE_RUNTIME_SYSROOT="${LIBREECHO_CORE_RUNTIME_SYSROOT:?ERROR: set exact ARMHF glibc sysroot}"
@@ -154,11 +176,13 @@ ASSISTANT_CA_COPYRIGHT="$INPUTS/ca-certificates-20260601.copyright"
 SSH_ENABLED="${LIBREECHO_SSH_ENABLED:-0}"
 JOBS="${JOBS:-$(nproc)}"
 OTA_SIGNING_KEY="${LIBREECHO_OTA_SIGNING_KEY:-$PRIVATE_ROOT/ota-signing-key.hex}"
-OTA_SIGNING_MODE="${LIBREECHO_OTA_SIGNING_MODE:-github}"
+OTA_SIGNING_MODE="${LIBREECHO_OTA_SIGNING_MODE:-}"
 # Release workflow dispatches pass v2 explicitly. Local builds which do not
 # name a format retain the v1 bridge fallback. v2 uses the verified prior
 # release catalog; no Product-side compatibility fields are invented here.
-OTA_FORMAT="${LIBREECHO_OTA_FORMAT:-v1}"
+# The default is resolved after the target's kernel arch is known: the ARM64
+# Lidar target only ships v3 signed OTA images, ARM32 keeps the v1 bridge.
+OTA_FORMAT="${LIBREECHO_OTA_FORMAT:-}"
 OTA_RELEASE="${LIBREECHO_OTA_RELEASE:-}"
 OTA_TARGET_RELEASE_TAG="${LIBREECHO_TARGET_RELEASE_TAG:-}"
 OTA_EXPECTED_PUBLIC_KEY_SHA256="${LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256:-}"
@@ -333,7 +357,7 @@ adopt_feature_payload() {
 
 usage() {
   cat <<'EOF'
-Usage: ./build.sh [--target radar_puffin|biscuit] [--targets radar_puffin,biscuit] \
+Usage: ./build.sh [--target radar_puffin|biscuit|lidar] [--targets radar_puffin,biscuit] \
   [--defconfig] [--profile development|ota] \
   [--service-profile diagnostic|production] \
   [--feature-policy exclude|preserve|redistributable|community-noncommercial] \
@@ -341,10 +365,9 @@ Usage: ./build.sh [--target radar_puffin|biscuit] [--targets radar_puffin,biscui
   [--reuse-components] \
   [--no-publish]
 
-Builds the current LibreEcho-Kernel ARM32 zImage incrementally, generates the
-reviewed Radar Puffin Android-v0/MediaTek envelope, packages it with the audited
-recovery service, runs the independent image verifier, and publishes
-pipeline/out/CURRENT.
+Builds the current LibreEcho-Kernel image (ARM32 zImage or ARM64 Image)
+incrementally, packages the target envelope, runs the independent image
+verifier, and publishes pipeline/out/CURRENT for Radar Puffin.
 
 --no-publish writes the immutable run and its CURRENT.candidate record but
 leaves canonical pipeline/out/CURRENT and pipeline/out/current untouched.
@@ -438,15 +461,49 @@ esac
 # mediatek/libreecho-radar-puffin.dtb). Runs, image packaging and
 # combined-release parity use the bare file name.
 KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"
-TOOLS_DIR="$TOOLING_SRC/tools/$TOOLS_PROFILE"
+# Image tools are target-specific: the MT8167 envelope builder/verifier cannot
+# package an MT8163 image and vice versa. Userspace components stay on the
+# shared ARM32 tree, so Lidar names it separately in its descriptor.
+TOOLS_DIR="$TOOLING_SRC/tools/$USERSPACE_TOOLS_PROFILE"
+IMAGE_TOOLS_DIR="$TOOLING_SRC/tools/$TOOLS_PROFILE"
+LIDAR_TOOLS_DIR="$TOOLING_SRC/tools/mt8167-arm64"
+# Lidar needs a supplicant built with CONFIG_BGSCAN_SIMPLE=y; radar and biscuit
+# keep the shared config and its cache key untouched.
+LIDAR_WPA_CONFIG="$LIDAR_TOOLS_DIR/wpa-supplicant/wpa_supplicant-2.10.config"
+WPA_BUILD_CONFIG_ARGS=()
+WPA_VARIANT_KEY_ARGS=()
+if [[ "$TARGET" == lidar ]]; then
+  WPA_BUILD_CONFIG_ARGS=(--config "$LIDAR_WPA_CONFIG")
+  WPA_VARIANT_KEY_ARGS=(--value "target=lidar" --file "variant-config=$LIDAR_WPA_CONFIG")
+  WPA_OUTPUT="$GENERATED_ROOT/wpa_supplicant-2.10-lidar"
+  WPA_SUPPLICANT="$WPA_OUTPUT/wpa_supplicant"
+fi
 NETWORK_TOOLS_BUILDER="$TOOLS_DIR/network-tools/build_wireless_tools.sh"
 OTA_DIR="$TOOLS_DIR/ota"
 OTA_PUBLIC_KEY="$OTA_DIR/ota-public-key.hex"
+# A lab key override is accepted for Lidar only; radar and biscuit always use
+# the Platform release key.
+if [[ "$TARGET" == lidar ]]; then
+  OTA_PUBLIC_KEY="${LIBREECHO_OTA_PUBLIC_KEY:-$OTA_DIR/ota-public-key.hex}"
+fi
 PLATFORM_RUNTIME_VERIFIER="$TOOLS_DIR/feature_runtime/verify_runtime.py"
 MBEDTLS_BUILDER="$TOOLS_DIR/mbedtls/build_mbedtls.sh"
 MBEDTLS_SOURCE_LOCK="$TOOLS_DIR/mbedtls/SOURCE.lock"
 ADBD_BUILDER="$TOOLS_DIR/adbd/build_adbd.sh"
-BOOT_ENVELOPE_GENERATOR="$TOOLS_DIR/generate_boot_envelope.py"
+BOOT_ENVELOPE_GENERATOR="$IMAGE_TOOLS_DIR/generate_boot_envelope.py"
+# Lidar needs the public MT7668 firmware pair. No stock boot readback is read:
+# the MT8167 builder generates its own MediaTek header and appends our DTB as
+# the sole tree.
+LIDAR_WIFI_PATCH="${LIBREECHO_LIDAR_WIFI_PATCH:-$INPUTS/mt7668pr2h.bin}"
+LIDAR_WIFI_LICENCE="${LIBREECHO_LIDAR_WIFI_LICENCE:-$INPUTS/LICENCE.mediatek}"
+# The ARM32 v1 bridge is the default for both legacy targets. Lidar only ships
+# signed v3 OTA images, because its boot chain has no v1 updater slot.
+if [[ -z "$OTA_FORMAT" ]]; then
+  if [[ "$KERNEL_ARCH" == arm64 ]]; then OTA_FORMAT=v3; else OTA_FORMAT=v1; fi
+fi
+if [[ -z "$OTA_SIGNING_MODE" ]]; then
+  if [[ "$KERNEL_ARCH" == arm64 ]]; then OTA_SIGNING_MODE=local; else OTA_SIGNING_MODE=github; fi
+fi
 platform_args() {
   local output
   output="$(python3 -B "$PIPELINE/ci/platform-target-args.py" --tool "$1" --target "$TARGET" "${@:2}")" || return
@@ -455,23 +512,16 @@ platform_args() {
 }
 # Probe the whole target/tool frontier now, not after an expensive build.
 for probe_target in "${selected_targets[@]}"; do
-  for probe_tool in generate_boot_envelope.py build_recovery_image.py verify_recovery_image.py ota/make_ota_bundle.py; do
-    python3 -B "$PIPELINE/ci/platform-target-args.py" --tool "$TOOLS_DIR/$probe_tool" --target "$probe_target" >/dev/null
+  for probe_tool in build_recovery_image.py verify_recovery_image.py; do
+    python3 -B "$PIPELINE/ci/platform-target-args.py" --tool "$IMAGE_TOOLS_DIR/$probe_tool" --target "$probe_target" >/dev/null
   done
+  if [[ "$KERNEL_ARCH" == arm ]]; then
+    for probe_tool in generate_boot_envelope.py; do
+      python3 -B "$PIPELINE/ci/platform-target-args.py" --tool "$IMAGE_TOOLS_DIR/$probe_tool" --target "$probe_target" >/dev/null
+    done
+    python3 -B "$PIPELINE/ci/platform-target-args.py" --tool "$TOOLS_DIR/ota/make_ota_bundle.py" --target "$probe_target" >/dev/null
+  fi
 done
-# The kernel ARCH comes from the descriptor, but the build pins only the
-# armhf cross, so a descriptor with an arm64 kernel cannot be built yet and
-# fails closed here. Upgrade path: add a pinned aarch64 cross to
-# prepare-public-inputs, select KERNEL_CROSS from it by arch, derive the
-# image name (Image) and boot directory (arch/arm64/boot) from the arch where
-# the kernel is built and packaged below (today zImage and arch/arm/boot), and
-# give the MT8163-only production checks below an arm64 branch.
-case "$KERNEL_ARCH" in
-  arm) ;;
-  arm64) echo "ERROR: target $TARGET needs an $KERNEL_ARCH kernel cross toolchain; this build provisions only armhf" >&2; exit 1 ;;
-  *) echo "ERROR: unsupported descriptor kernel arch: $KERNEL_ARCH" >&2; exit 1 ;;
-esac
-KERNEL_CROSS="$CROSS"
 case "$IMAGE_PROFILE" in development|ota) ;; *) echo "ERROR: invalid image profile: $IMAGE_PROFILE" >&2; exit 1 ;; esac
 case "$SERVICE_PROFILE" in diagnostic|production) ;; *) echo "ERROR: invalid service profile: $SERVICE_PROFILE" >&2; exit 1 ;; esac
 case "$UPDATE_CHANNEL" in dev|stable) ;; *) echo "ERROR: invalid update channel: $UPDATE_CHANNEL" >&2; exit 1 ;; esac
@@ -646,7 +696,32 @@ fi
 git -C "$UI_SOURCE" rev-parse --show-toplevel >/dev/null 2>&1 || {
   echo "ERROR: LibreEcho-UI source is not a Git worktree: $UI_SOURCE" >&2; exit 1;
 }
-[[ -f "$BOOT_ENVELOPE_GENERATOR" ]] || { echo "ERROR: boot-envelope generator is missing" >&2; exit 1; }
+if [[ "$KERNEL_ARCH" == arm ]]; then
+  [[ -f "$BOOT_ENVELOPE_GENERATOR" ]] || { echo "ERROR: boot-envelope generator is missing" >&2; exit 1; }
+fi
+# The MT8167 Lidar builder builds its own MediaTek envelope from generated
+# header constants; there is no separate envelope generator and no stock boot
+# readback for it.
+if [[ "$KERNEL_ARCH" == arm64 ]]; then
+  # The MT7668 firmware pair is public and pinned; the override paths only
+  # let a lab stage byte-identical copies, never different bytes.
+  [[ "$LIDAR_WIFI_PATCH" == "$INPUTS/mt7668pr2h.bin" ]] || {
+    echo "ERROR: the Lidar Wi-Fi patch must be the pinned public input $INPUTS/mt7668pr2h.bin" >&2
+    exit 1
+  }
+  [[ "$LIDAR_WIFI_LICENCE" == "$INPUTS/LICENCE.mediatek" ]] || {
+    echo "ERROR: the MediaTek firmware licence must be the pinned public input $INPUTS/LICENCE.mediatek" >&2
+    exit 1
+  }
+  [[ -f "$LIDAR_WIFI_PATCH" && ! -L "$LIDAR_WIFI_PATCH" ]] || {
+    echo "ERROR: missing or unsafe MT7668 Wi-Fi patch: $LIDAR_WIFI_PATCH" >&2
+    exit 1
+  }
+  [[ -f "$LIDAR_WIFI_LICENCE" && ! -L "$LIDAR_WIFI_LICENCE" ]] || {
+    echo "ERROR: missing or unsafe MediaTek firmware licence: $LIDAR_WIFI_LICENCE" >&2
+    exit 1
+  }
+fi
 [[ -f "$OTA_PUBLIC_KEY" && ! -L "$OTA_PUBLIC_KEY" ]] || { echo "ERROR: missing OTA public key" >&2; exit 1; }
 if [[ "$IMAGE_PROFILE" == ota && "$OTA_SIGNING_MODE" == local ]]; then
   [[ -f "$OTA_SIGNING_KEY" && ! -L "$OTA_SIGNING_KEY" ]] || {
@@ -753,6 +828,9 @@ if [[ "$FEATURES_ENABLED" == 1 ]]; then
     pinned_inputs+=(speexdsp-SpeexDSP-1.2.1.tar.gz melspectrogram.onnx embedding_model.onnx alexa_v0.1.onnx)
   fi
 fi
+if [[ "$KERNEL_ARCH" == arm64 ]]; then
+  pinned_inputs+=(mt7668pr2h.bin LICENCE.mediatek)
+fi
 for pinned_input in "${pinned_inputs[@]}"; do
   verify_pinned_input "$pinned_input"
 done
@@ -854,14 +932,15 @@ wpa_cache_key="$(component_cache_key wpa-supplicant \
   --tree "platform-wpa=$TOOLS_DIR/wpa-supplicant" --value "toolchain=$CORE_TOOLCHAIN_KEY" \
   --tree "linux-uapi=$ADBD_KERNEL_HEADERS" --file "source-archive=$WPA_SOURCE_ARCHIVE" \
   --file "libnl-source-archive=$LIBNL_SOURCE_ARCHIVE" \
-  --file "builder=$TOOLS_DIR/wpa-supplicant/build_wpa_supplicant.sh")"
+  --file "builder=$TOOLS_DIR/wpa-supplicant/build_wpa_supplicant.sh" \
+  "${WPA_VARIANT_KEY_ARGS[@]}")"
 wpa_status=rebuilt
 if ! component_cache_restore wpa-supplicant "$wpa_cache_key" "$WPA_OUTPUT"; then
   "$TOOLS_DIR/wpa-supplicant/build_wpa_supplicant.sh" \
     --archive "$WPA_SOURCE_ARCHIVE" --libnl-archive "$LIBNL_SOURCE_ARCHIVE" \
     --output "$WPA_OUTPUT" \
     --cc "${MUSL_CROSS_PREFIX}gcc" --sysroot "$OTA_MUSL_SYSROOT" \
-    --kernel-headers "$ADBD_KERNEL_HEADERS" \
+    --kernel-headers "$ADBD_KERNEL_HEADERS" "${WPA_BUILD_CONFIG_ARGS[@]}" \
     | tee "$GENERATED_ROOT/wpa-supplicant-build.log"
   component_cache_store wpa-supplicant "$wpa_cache_key" "$WPA_OUTPUT"
 else
@@ -869,13 +948,23 @@ else
   printf 'component_cache_hit=wpa-supplicant\n' >"$GENERATED_ROOT/wpa-supplicant-build.log"
 fi
 if [[ "$PUBLIC_RELEASE_MODE" == 1 ]]; then
-  wpa_catalog_sha="$(python3 - "$PRODUCT_SRC/release/components.json" <<'PY'
+  wpa_catalog_sha="$(python3 - "$PRODUCT_SRC/release/components.json" "$TARGET" <<'PY'
 import json, sys
 components = json.load(open(sys.argv[1]))["components"]
-print(next(item["binary_sha256"] for item in components if item["id"] == "wpa-supplicant"))
+item = next(item for item in components if item["id"] == "wpa-supplicant")
+if sys.argv[2] == "lidar":
+    # The Lidar variant's binary identity exists only after a real Lidar
+    # release build, so its catalog record pins the config it compiles from.
+    print(item["target_variants"]["lidar"]["config_sha256"])
+else:
+    print(item["binary_sha256"])
 PY
 )"
-  wpa_built_sha="$(sha256sum "$WPA_OUTPUT/wpa_supplicant" | awk '{print $1}')"
+  if [[ "$TARGET" == lidar ]]; then
+    wpa_built_sha="$(sha256sum "$LIDAR_WPA_CONFIG" | awk '{print $1}')"
+  else
+    wpa_built_sha="$(sha256sum "$WPA_OUTPUT/wpa_supplicant" | awk '{print $1}')"
+  fi
   [[ "$wpa_built_sha" == "$wpa_catalog_sha" ]] || {
     echo "ERROR: wpa_supplicant catalog identity mismatch: catalog=$wpa_catalog_sha built=$wpa_built_sha" >&2
     exit 1
@@ -1130,7 +1219,7 @@ if grep -qxF 'CONFIG_USB_G_ANDROID=y' "$KERNEL_OUT/.config" &&
   exit 1
 fi
 
-echo "=== building $KERNEL_ARCH zImage and $KERNEL_DTB_NAME (-j$JOBS) ==="
+echo "=== building $KERNEL_ARCH $KERNEL_IMAGE_NAME and $KERNEL_DTB_NAME (-j$JOBS) ==="
 # Pin the kernel's build identity (user, host, timestamp, build number) so
 # rebuilding the same commit with the same toolchain gives the same zImage.
 # Without this the version banner records the CI runner's hostname and the
@@ -1141,13 +1230,13 @@ KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$kernel_build_epoch" '+%a %b %e %H:%M:%S 
 make -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH="$KERNEL_ARCH" CROSS_COMPILE="$KERNEL_CROSS" \
   LD="${KERNEL_CROSS}ld.bfd" -j"$JOBS" "$KERNEL_IMAGE_NAME" "$KERNEL_DTB_TARGET"
 
-ZIMAGE_BUILD="$KERNEL_OUT/arch/arm/boot/zImage"
+ZIMAGE_BUILD="$KERNEL_OUT/$KERNEL_BOOT_SUBDIR/$KERNEL_IMAGE_NAME"
 SYSMAP_BUILD="$KERNEL_OUT/System.map"
 KERNEL_DTB="$KERNEL_OUT/$KERNEL_DTS_SUBDIR/$KERNEL_DTB_NAME"
 [[ -f "$ZIMAGE_BUILD" && -f "$SYSMAP_BUILD" && -f "$KERNEL_DTB" ]] || {
   echo "ERROR: kernel or DTB outputs missing" >&2; exit 1;
 }
-DTB_VERIFIER="$TOOLS_DIR/verify_${DTB_VERIFIER_ID}_dtb.py"
+DTB_VERIFIER="$IMAGE_TOOLS_DIR/verify_${DTB_VERIFIER_ID}_dtb.py"
 [[ -f "$DTB_VERIFIER" && ! -L "$DTB_VERIFIER" ]] || {
   echo "ERROR: target DTB verifier missing: $DTB_VERIFIER" >&2
   exit 1
@@ -1226,12 +1315,12 @@ if [[ -n "$KERNEL_ZIMAGE_OVERRIDE" || -n "$KERNEL_SYSTEM_MAP_OVERRIDE" ]]; then
   [[ "$(sha256sum "$KERNEL_SYSTEM_MAP_OVERRIDE" | awk '{print $1}')" == "$KERNEL_SYSTEM_MAP_OVERRIDE_SHA256" ]] || {
     echo "ERROR: kernel System.map parity override hash mismatch" >&2; exit 1
   }
-  cp -- "$KERNEL_ZIMAGE_OVERRIDE" "$RUN/zImage"
+  cp -- "$KERNEL_ZIMAGE_OVERRIDE" "$RUN/$KERNEL_IMAGE_NAME"
   cp -- "$KERNEL_SYSTEM_MAP_OVERRIDE" "$RUN/System.map"
   zsha="$KERNEL_ZIMAGE_OVERRIDE_SHA256"
   mapsha="$KERNEL_SYSTEM_MAP_OVERRIDE_SHA256"
 else
-  cp -- "$ZIMAGE_BUILD" "$RUN/zImage"
+  cp -- "$ZIMAGE_BUILD" "$RUN/$KERNEL_IMAGE_NAME"
   cp -- "$SYSMAP_BUILD" "$RUN/System.map"
 fi
 cp -- "$KERNEL_DTB" "$RUN/$KERNEL_DTB_FILE"
@@ -1261,19 +1350,30 @@ OTA_SODIUM_ROOT="$LIBSODIUM_OUTPUT"
 OTA_SODIUM_A="$OTA_SODIUM_ROOT/lib/libsodium.a"
 install -m 0644 "$LIBSODIUM_OUTPUT/libsodium-source.json" "$RUN/libsodium-source.json"
 OTA_CONTROL_STAGE="$RUN/ota-control-stage"
+# Lidar compiles the shared bootctl with its own layout code enabled. The
+# target value keeps its cache entry separate from radar and biscuit.
+OTA_CONTROL_VARIANT=
+OTA_CONTROL_CACHE_ARGS=()
+OTA_CONTROL_DEFINE_ARGS=()
+if [[ "$TARGET" == lidar ]]; then
+  OTA_CONTROL_VARIANT=-lidar
+  OTA_CONTROL_STAGE="$RUN/ota-control-stage-lidar"
+  OTA_CONTROL_CACHE_ARGS=(--value "target=lidar")
+  OTA_CONTROL_DEFINE_ARGS=(-DLIBREECHO_TARGET_LIDAR)
+fi
 ota_control_cache_key="$(component_cache_key ota-control \
   --tree "platform-ota=$OTA_DIR" --value "core-toolchain=$CORE_TOOLCHAIN_KEY" \
   --tree "libsodium=$OTA_SODIUM_ROOT" --file "ota-musl-cc=$OTA_MUSL_CC" \
   --file "audio-cc=$AUDIO_CC" --file "public-key=$OTA_PUBLIC_KEY" \
-  --value "target=arm32-static")"
+  --value "target=arm32-static" "${OTA_CONTROL_CACHE_ARGS[@]}")"
 ota_control_status=rebuilt
-rm -rf "$OTA_CONTROL_STAGE" "$RUN/components/ota-control"
+rm -rf "$OTA_CONTROL_STAGE" "$RUN/components/ota-control$OTA_CONTROL_VARIANT"
 if ! component_cache_restore ota-control "$ota_control_cache_key" "$OTA_CONTROL_STAGE"; then
   mkdir -p "$OTA_CONTROL_STAGE"
   env LD_LIBRARY_PATH="$OTA_MUSL_NATIVE_ROOT/usr/lib" \
     "$OTA_MUSL_CC" --sysroot="$OTA_MUSL_SYSROOT" \
     -Os -ffunction-sections -fdata-sections -Wl,--gc-sections,-s \
-    -Wall -Wextra -Werror \
+    -Wall -Wextra -Werror "${OTA_CONTROL_DEFINE_ARGS[@]}" \
     -o "$OTA_CONTROL_STAGE/libreecho-bootctl" "$OTA_DIR/libreecho_bootctl.c"
   env LD_LIBRARY_PATH="$OTA_MUSL_NATIVE_ROOT/usr/lib:$OTA_MUSL_NATIVE_ROOT/lib" \
     "$AUDIO_CC" --sysroot="$OTA_MUSL_SYSROOT" \
@@ -1286,9 +1386,9 @@ else
   ota_control_status=hit
 fi
 component_materialize ota-control "$ota_control_cache_key" "$ota_control_status" \
-  "$OTA_CONTROL_STAGE" "$RUN/components/ota-control"
+  "$OTA_CONTROL_STAGE" "$RUN/components/ota-control$OTA_CONTROL_VARIANT"
 rm -rf "$OTA_CONTROL_STAGE"
-OTA_CONTROL_OUTPUT="$RUN/components/ota-control"
+OTA_CONTROL_OUTPUT="$RUN/components/ota-control$OTA_CONTROL_VARIANT"
 OTA_BOOTCTL="$OTA_CONTROL_OUTPUT/libreecho-bootctl"
 OTA_VERIFIER="$OTA_CONTROL_OUTPUT/libreecho-update-verify"
 [[ -f "$OTA_BOOTCTL" && -f "$OTA_VERIFIER" ]] || {
@@ -1972,6 +2072,16 @@ if [[ -n "$AIRPLAY_HOST_BIN" ]]; then
 fi
 airplay_build_env+=("LD_LIBRARY_PATH=$AIRPLAY_HOST_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}")
 airplay_build_env+=("LIBREECHO_AIRPLAY_ALSA_DATA=$AIRPLAY_ALSA_DATA")
+# Lidar compiles the shared engine with its own product code enabled.  The
+# variant names its stage and cache entry apart; radar and biscuit keep the
+# previous environment, commands and paths.
+AIRPLAY_VARIANT=
+AIRPLAY_VARIANT_KEY_ARGS=()
+if [[ "$TARGET" == lidar ]]; then
+  AIRPLAY_VARIANT=-lidar
+  airplay_build_env+=("LIBREECHO_AUDIO_ENGINE_CFLAGS=-DLIBREECHO_TARGET_LIDAR")
+  AIRPLAY_VARIANT_KEY_ARGS=(--value "target=lidar")
+fi
 
 # The 3.18 TinyALSA build needs the legacy kernel UAPI.  In 6.1,
 # include/linux/compiler_types.h makes that injection collide with the
@@ -2015,10 +2125,11 @@ if [[ ! -f "$KERNEL_SRC/include/linux/compiler_types.h" ]]; then
 else
   airplay_cache_key_args+=(--value "airplay_kernel_headers=toolchain-userspace")
 fi
-airplay_cache_key="$(component_cache_key airplay "${airplay_cache_key_args[@]}")"
-AIRPLAY_STAGE="$RUN/airplay-stage"
+airplay_cache_key="$(component_cache_key airplay "${airplay_cache_key_args[@]}" \
+  "${AIRPLAY_VARIANT_KEY_ARGS[@]}")"
+AIRPLAY_STAGE="$RUN/airplay-stage$AIRPLAY_VARIANT"
 airplay_status=rebuilt
-rm -rf "$AIRPLAY_STAGE" "$RUN/components/airplay"
+rm -rf "$AIRPLAY_STAGE" "$RUN/components/airplay$AIRPLAY_VARIANT"
 # The cache payload carries both the builder output and the relink object
 # tree.  On a cache hit the builder never runs, so the relink objects needed
 # by the corresponding-source offer must come from the same verified payload.
@@ -2044,9 +2155,9 @@ fi
 }
 require_relink_tree "$AIRPLAY_STAGE/airplay-relink" "AirPlay"
 component_materialize airplay "$airplay_cache_key" "$airplay_status" \
-  "$AIRPLAY_STAGE" "$RUN/components/airplay"
+  "$AIRPLAY_STAGE" "$RUN/components/airplay$AIRPLAY_VARIANT"
 rm -rf "$AIRPLAY_STAGE"
-AIRPLAY_OUTPUT="$RUN/components/airplay/airplay"
+AIRPLAY_OUTPUT="$RUN/components/airplay$AIRPLAY_VARIANT/airplay"
 [[ -f "$AIRPLAY_OUTPUT/nqptp" && -f "$AIRPLAY_OUTPUT/shairport-sync" && \
    -f "$AIRPLAY_OUTPUT/avahi-daemon" && -f "$AIRPLAY_OUTPUT/dbus-daemon" && \
    -f "$AIRPLAY_OUTPUT/libreecho-airplay-audio" && \
@@ -2389,21 +2500,23 @@ TARGET=$1
 export LIBREECHO_TARGET="$TARGET"
 target_values="$(python3 -B "$PIPELINE/ci/validate-targets.py" --targets "$TARGET" --shell)"
 eval "$target_values"
-KERNEL_DTB_FILE="${KERNEL_DTB_NAME##*/}"
 run_id="$SHARED_RUN_ID"
 [[ "$TARGET" == "${selected_targets[0]}" ]] || run_id="$SHARED_RUN_ID-$TARGET"
 RUN="$RUNS/$run_id"
 COMPONENTS_MANIFEST="$RUN/components.json"
-BUILDER="$TOOLS_DIR/build_recovery_image.py"
-VERIFIER="$TOOLS_DIR/verify_recovery_image.py"
+BUILDER="$IMAGE_TOOLS_DIR/build_recovery_image.py"
+VERIFIER="$IMAGE_TOOLS_DIR/verify_recovery_image.py"
 IMAGE_DTB="$RUN/$KERNEL_DTB_FILE"
 IMAGE_DTB_SHA256="$dtbsha"
 echo "radar_puffin_dtb_sha256=$IMAGE_DTB_SHA256"
-echo "=== packaging canonical ARM32 recovery image ==="
 BOOT_ENVELOPE="$RUN/boot-envelope.bin"
+if [[ "$KERNEL_ARCH" == arm ]]; then
+echo "=== packaging canonical ARM32 recovery image ==="
 platform_args "$BOOT_ENVELOPE_GENERATOR"
 python3 -B "$BOOT_ENVELOPE_GENERATOR" "${TARGET_TOOL_ARGS[@]}" --output "$BOOT_ENVELOPE" | tee "$RUN/boot-envelope-build.log"
 platform_args "$BUILDER" --descriptor "$TARGET_DESCRIPTOR_SHA256"
+# --zimage and the manifest's zimage key are the kept contract names for the
+# kernel image slot; on arm64 they carry Image.
 python3 -B "$BUILDER" "${TARGET_TOOL_ARGS[@]}" \
   --boot-envelope "$BOOT_ENVELOPE" \
   --adbd "$ADBD_BINARY" --adbd-source-metadata "$ADBD_METADATA" \
@@ -2430,25 +2543,55 @@ python3 -B "$BUILDER" "${TARGET_TOOL_ARGS[@]}" \
   --wpa-source-metadata "$RUN/wpa-supplicant-source.json" \
   --wifi-config "$IMAGE_WIFI_CONFIG" \
   "${ssh_builder_args[@]}" \
-  --zimage "$RUN/zImage" --expected-zimage-sha256 "$zsha" \
+  --zimage "$RUN/$KERNEL_IMAGE_NAME" --expected-zimage-sha256 "$zsha" \
   --system-map "$RUN/System.map" --expected-system-map-sha256 "$mapsha" \
   --dtb "$IMAGE_DTB" --expected-dtb-sha256 "$IMAGE_DTB_SHA256" \
   --output "$RUN/boot.img" \
   --ramdisk-output "$RUN/boot.ramdisk.cpio.xz" \
   --manifest "$RUN/manifest.json" | tee "$RUN/build.log"
+else
+  echo "=== packaging canonical ARM64 Lidar recovery image ==="
+  # The MT8167 builder builds the MediaTek envelope, appends our DTB
+  # and rejects every MT8163-only payload flag, so none is passed.  The SSH
+  # bundle is not one of those: Lidar's userspace is the shared ARM32 tree, so
+  # the same opt-in dropbear/strict-scp bundle that the MT8163 image carries
+  # applies here unchanged.
+  platform_args "$BUILDER" --descriptor "$TARGET_DESCRIPTOR_SHA256"
+  python3 -B "$BUILDER" "${TARGET_TOOL_ARGS[@]}" \
+    --kernel-image "$RUN/$KERNEL_IMAGE_NAME" \
+    --kernel-config "$RUN/kernel.config" \
+    --dtb "$IMAGE_DTB" --expected-dtb-sha256 "$IMAGE_DTB_SHA256" \
+    --adbd "$ADBD_BINARY" --adbd-source-metadata "$ADBD_METADATA" \
+    --busybox "$BUSYBOX_OUTPUT/busybox" --expected-busybox-sha256 "$busybox_sha" \
+    --musl-loader "$MUSL_LOADER" --expected-musl-loader-sha256 "$musl_loader_sha" \
+    --image-profile "$IMAGE_PROFILE" --service-profile "$SERVICE_PROFILE" \
+    --update-channel "$UPDATE_CHANNEL" \
+    --feature-policy "$FEATURE_POLICY" \
+    --bootctl "$OTA_BOOTCTL" \
+    --update-verifier "$OTA_VERIFIER" --ota-public-key "$OTA_PUBLIC_KEY" \
+    --wifi-patch "$LIDAR_WIFI_PATCH" --wifi-licence "$LIDAR_WIFI_LICENCE" \
+    --tinyplay "$RUN/tinyplay" --tinycap "$RUN/tinycap" --tinymix "$RUN/tinymix" \
+    --wpa-supplicant "$WPA_SUPPLICANT" \
+    --ui-bundle "$UI_BUNDLE" --ui-source "$UI_SOURCE" \
+    --expected-ui-commit "$ui_commit" --expected-ui-diff-sha256 "$ui_diff_sha" \
+    --mdns-runtime "$MDNS_RUNTIME_ROOT" \
+    "${ssh_builder_args[@]}" \
+    --output "$RUN/boot.img" \
+    --ramdisk-output "$RUN/boot.ramdisk.cpio.xz" \
+    --manifest "$RUN/manifest.json" | tee "$RUN/build.log"
+fi
 
 bootsha="$(sha256sum "$RUN/boot.img" | awk '{print $1}')"
 echo "=== independent image verification ==="
-platform_args "$VERIFIER"
+platform_args "$VERIFIER" --descriptor "$TARGET_DESCRIPTOR_SHA256"
 connectivity_verifier_args=()
 if [[ "$KERNEL_ARCH" == arm ]]; then
   # The MT8163 WMT/connectivity bundle exists only in the arm32 kernel; an
   # arm64 kernel uses its own Wi-Fi and Bluetooth stack.
   connectivity_verifier_args=(--expected-connectivity-bundle mt8163-v181-stock-v1)
-fi
-python3 -B "$VERIFIER" "${TARGET_TOOL_ARGS[@]}" \
+  python3 -B "$VERIFIER" "${TARGET_TOOL_ARGS[@]}" \
   --boot-envelope "$BOOT_ENVELOPE" \
-  --zimage "$RUN/zImage" --expected-zimage-sha256 "$zsha" \
+  --zimage "$RUN/$KERNEL_IMAGE_NAME" --expected-zimage-sha256 "$zsha" \
   --system-map "$RUN/System.map" --expected-system-map-sha256 "$mapsha" \
   --ramdisk "$RUN/boot.ramdisk.cpio.xz" --manifest "$RUN/manifest.json" \
   --boot-image "$RUN/boot.img" --expected-boot-sha256 "$bootsha" \
@@ -2475,6 +2618,32 @@ python3 -B "$VERIFIER" "${TARGET_TOOL_ARGS[@]}" \
   --expected-ui-commit "$ui_commit" --expected-ui-diff-sha256 "$ui_diff_sha" \
   "${ssh_verifier_args[@]}" \
   "${connectivity_verifier_args[@]}" | tee "$RUN/verify.log"
+else
+  python3 -B "$VERIFIER" "${TARGET_TOOL_ARGS[@]}" \
+    --kernel-image "$RUN/$KERNEL_IMAGE_NAME" \
+    --kernel-config "$RUN/kernel.config" \
+    --dtb "$IMAGE_DTB" --expected-dtb-sha256 "$IMAGE_DTB_SHA256" \
+    --ramdisk "$RUN/boot.ramdisk.cpio.xz" --manifest "$RUN/manifest.json" \
+    --boot-image "$RUN/boot.img" --expected-boot-sha256 "$bootsha" \
+    --expected-busybox-sha256 "$busybox_sha" \
+    --expected-musl-loader-sha256 "$musl_loader_sha" \
+    --expected-tinyplay-sha256 "$tinyplay_sha" \
+    --expected-tinycap-sha256 "$tinycap_sha" \
+    --expected-tinymix-sha256 "$tinymix_sha" \
+    --expected-wpa-supplicant-sha256 "$wpa_supplicant_sha" \
+    --expected-mdns-runtime-manifest-sha256 "$MDNS_RUNTIME_MANIFEST_SHA256" \
+    --image-profile "$IMAGE_PROFILE" \
+    --service-profile "$SERVICE_PROFILE" \
+    --feature-policy "$FEATURE_POLICY" \
+    --update-channel "$UPDATE_CHANNEL" \
+    --expected-bootctl-sha256 "$ota_bootctl_sha" \
+    --expected-update-verifier-sha256 "$ota_verifier_sha" \
+    --expected-ota-public-key-sha256 "$ota_public_key_sha" \
+    --expected-ui-manifest-sha256 "$ui_manifest_sha" \
+    --expected-ui-commit "$ui_commit" --expected-ui-diff-sha256 "$ui_diff_sha" \
+    "${ssh_verifier_args[@]}" \
+    | tee "$RUN/verify.log"
+fi
 
 USERDATA_TREE=
 userdata_manifest_sha=
@@ -2583,6 +2752,7 @@ if [[ "$OTA_FORMAT" == v3 ]]; then
   feature_candidate_catalog="$RUN/feature-candidate-catalog.json"
   feature_plan="$RUN/feature-plan.json"
   feature_asset_inventory="$RUN/feature-assets.json"
+  if [[ "$KERNEL_ARCH" == arm ]]; then
   python3 - "$RUN/manifest.json" "$feature_candidate_catalog" \
     airplay2 "$AIRPLAY_PAYLOAD" "$AIRPLAY_FEATURE_MANIFEST" \
     tts "$TTS_PAYLOAD" "$TTS_FEATURE_MANIFEST" \
@@ -2619,6 +2789,42 @@ catalog = {"features": features}
 if target != "radar_puffin": catalog["board"] = target
 output_path.write_text(json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 PY
+  else
+  # Lidar feature payloads are OTA-only: the boot image manifest carries no
+  # feature records, so the catalog is built from the payload/manifest pairs.
+  python3 - "$feature_candidate_catalog" "$TARGET" \
+    airplay2 "$AIRPLAY_PAYLOAD" "$AIRPLAY_FEATURE_MANIFEST" \
+    tts "$TTS_PAYLOAD" "$TTS_FEATURE_MANIFEST" \
+    wakeword "$WAKE_PAYLOAD" "$WAKE_FEATURE_MANIFEST" \
+    stt "$STT_PAYLOAD" "$STT_FEATURE_MANIFEST" \
+    assistant "$ASSISTANT_PAYLOAD" "$ASSISTANT_FEATURE_MANIFEST" <<'PY'
+import hashlib, json, pathlib, sys
+output_path = pathlib.Path(sys.argv[1])
+target = sys.argv[2]
+args = sys.argv[3:]
+catalog = {"board": target, "features": {}}
+for offset in range(0, len(args), 3):
+    feature, payload_name, manifest_name = args[offset:offset + 3]
+    payload = pathlib.Path(payload_name)
+    manifest_path = pathlib.Path(manifest_name)
+    if (payload.is_symlink() or not payload.is_file() or
+            manifest_path.is_symlink() or not manifest_path.is_file()):
+        raise SystemExit(f"ERROR: Lidar feature payload is missing: {feature}")
+    identity = json.loads(manifest_path.read_text(encoding="utf-8"))
+    named = identity.get("payload")
+    digest = hashlib.sha256(payload.read_bytes()).hexdigest()
+    if (not isinstance(named, dict) or named.get("filename") != payload.name or
+            named.get("sha256") != digest or named.get("size") != payload.stat().st_size):
+        raise SystemExit(f"ERROR: Lidar feature payload/manifest identity mismatch: {feature}")
+    catalog["features"][feature] = {
+        "payload": {"path": str(payload.resolve()), "sha256": digest, "size": payload.stat().st_size},
+        "manifest": {"path": str(manifest_path.resolve()),
+                     "sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+                     "size": manifest_path.stat().st_size},
+    }
+output_path.write_text(json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+PY
+  fi
   python3 -B "$PIPELINE/ci/plan-target-manifest.py" \
     --target "$TARGET" --candidate-catalog "$feature_candidate_catalog" \
     --boot-image "$RUN/boot.img" --release "$OTA_TARGET_RELEASE_TAG" \
@@ -2664,6 +2870,23 @@ component_timing_sha="$(sha256sum "$RUN/component-timing.log" | awk '{print $1}'
 component_identities_sha="$(sha256sum "$RUN/component-identities.log" | awk '{print $1}')"
 components_manifest_sha="$(sha256sum "$COMPONENTS_MANIFEST" | awk '{print $1}')"
 
+boot_envelope_record=
+lidar_image_record=
+if [[ "$KERNEL_ARCH" == arm ]]; then
+  boot_envelope_record="boot_envelope=$BOOT_ENVELOPE
+boot_envelope_sha256=$(sha256sum "$BOOT_ENVELOPE" | awk '{print $1}')"
+else
+  # Lidar images carry no stock boot image: the MT8167 builder generates its
+  # own MediaTek header and appends our DTB. Only the public MT7668 Wi-Fi pair
+  # is recorded here, by path and digest.
+  lidar_wifi_patch_sha="$(sha256sum "$LIDAR_WIFI_PATCH" | awk '{print $1}')"
+  lidar_wifi_licence_sha="$(sha256sum "$LIDAR_WIFI_LICENCE" | awk '{print $1}')"
+  lidar_image_record="lidar_wifi_patch=$LIDAR_WIFI_PATCH
+lidar_wifi_patch_sha256=$lidar_wifi_patch_sha
+lidar_wifi_licence=$LIDAR_WIFI_LICENCE
+lidar_wifi_licence_sha256=$lidar_wifi_licence_sha"
+fi
+
 cat > "$RUN/provenance.txt" <<EOF
 schema=1
 board=$TARGET
@@ -2694,14 +2917,14 @@ kernel_git_diff_sha256=$kernel_diffsha
 kernel_config=$RUN/kernel.config
 kernel_config_sha256=$kernel_config_sha
 expected_dtb_sha256=$IMAGE_DTB_SHA256
-zimage=$RUN/zImage
+zimage=$RUN/$KERNEL_IMAGE_NAME
 zimage_sha256=$zsha
 system_map=$RUN/System.map
 system_map_sha256=$mapsha
 boot_image=$RUN/boot.img
 boot_image_sha256=$bootsha
-boot_envelope=$BOOT_ENVELOPE
-boot_envelope_sha256=$(sha256sum "$BOOT_ENVELOPE" | awk '{print $1}')
+$boot_envelope_record
+$lidar_image_record
 components_manifest=$COMPONENTS_MANIFEST
 components_manifest_sha256=$components_manifest_sha
 component_timing=$RUN/component-timing.log
@@ -2828,8 +3051,8 @@ expected_dtb_sha256=$IMAGE_DTB_SHA256
 run_dir=$RUN
 boot_image=$RUN/boot.img
 boot_image_sha256=$bootsha
-boot_envelope=$BOOT_ENVELOPE
-boot_envelope_sha256=$(sha256sum "$BOOT_ENVELOPE" | awk '{print $1}')
+$boot_envelope_record
+$lidar_image_record
 components_manifest=$COMPONENTS_MANIFEST
 components_manifest_sha256=$components_manifest_sha
 component_timing=$RUN/component-timing.log
@@ -2902,7 +3125,7 @@ ssh_enabled=$SSH_ENABLED
 dropbear_sha256=$dropbear_sha
 dropbearkey_sha256=$dropbearkey_sha
 scp_sha256=$scp_sha
-zimage=$RUN/zImage
+zimage=$RUN/$KERNEL_IMAGE_NAME
 zimage_sha256=$zsha
 system_map=$RUN/System.map
 system_map_sha256=$mapsha
