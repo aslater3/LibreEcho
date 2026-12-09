@@ -45,6 +45,7 @@ class OpusPipelineTests(unittest.TestCase):
         start = build.index('ui_bundle_cache_key="$(component_cache_key ui-bundle')
         end = build.index('\nUI_BUNDLE_STAGE=', start)
         assignment = build[start:end]
+        self.assertIn('target=${LIBREECHO_TARGET:-radar_puffin}', assignment)
         for entry in ('opus-builder=$TOOLS_DIR/ui/build_opus.sh', 'opus-lock=$TOOLS_DIR/ui/opus/SOURCE.lock'):
             self.assertIn(entry, assignment)
         for name, (_, filename, _, _) in PINS.items():
@@ -66,6 +67,12 @@ class OpusPipelineTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return result.stdout.strip()
             first = key()
+            other_target = subprocess.run(
+                ["bash", "-euc", script],
+                env=dict(env, LIBREECHO_TARGET="biscuit"),
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(other_target.returncode, 0, other_target.stderr)
+            self.assertNotEqual(first, other_target.stdout.strip())
             for path in files[:5]:
                 path.write_text("changed\n")
                 self.assertNotEqual(first, key(), str(path))
