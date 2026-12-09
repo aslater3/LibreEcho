@@ -14,7 +14,7 @@
       "pool_path": "pool/main/b/binutils/binutils-aarch64-linux-gnu_2.42-4ubuntu2.8_amd64.deb",
       "sha256": "4679c9a929f664db3d2f13b3b60c023cab91c01f74a64ee98dd72443ad7ffa99",
       "size": 3710710,
-      "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils-aarch64-linux-gnu_2.42-4ubuntu2.8_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261101T000000Z/pool/main/b/binutils/binutils-aarch64-linux-gnu_2.42-4ubuntu2.8_amd64.deb",
       "version": "2.42-4ubuntu2.8"
     },
     {
@@ -31,7 +31,7 @@
       "pool_path": "pool/main/b/binutils/binutils-common_2.42-4ubuntu2.8_amd64.deb",
       "sha256": "3db2f9cd5488ee608a8745a1afe729cf4aaefa41c0d16a4671928ee53936e8ad",
       "size": 240124,
-      "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils-common_2.42-4ubuntu2.8_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261101T000000Z/pool/main/b/binutils/binutils-common_2.42-4ubuntu2.8_amd64.deb",
       "version": "2.42-4ubuntu2.8"
     },
     {
@@ -201,7 +201,7 @@
       "pool_path": "pool/main/b/binutils/libbinutils_2.42-4ubuntu2.8_amd64.deb",
       "sha256": "16b5f6c672295ed855bf1945010971f8b483276b134bbdab9e32a75321b21f53",
       "size": 575628,
-      "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libbinutils_2.42-4ubuntu2.8_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261101T000000Z/pool/main/b/binutils/libbinutils_2.42-4ubuntu2.8_amd64.deb",
       "version": "2.42-4ubuntu2.8"
     },
     {
@@ -439,7 +439,7 @@
       "pool_path": "pool/main/b/binutils/libsframe1_2.42-4ubuntu2.8_amd64.deb",
       "sha256": "8e712517678ab1750f2ce52e9d54cb7adba25c01ed8b579f8678d031b813d084",
       "size": 15590,
-      "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libsframe1_2.42-4ubuntu2.8_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261101T000000Z/pool/main/b/binutils/libsframe1_2.42-4ubuntu2.8_amd64.deb",
       "version": "2.42-4ubuntu2.8"
     },
     {
@@ -524,7 +524,7 @@
       "pool_path": "pool/main/libz/libzstd/libzstd1_1.5.5+dfsg2-2build1.1_amd64.deb",
       "sha256": "dfcf25061e07aad7efd3f4f880ba5ad4d4d09ebe7fc8cc77ab6b8a161d6d4727",
       "size": 299472,
-      "url": "https://archive.ubuntu.com/ubuntu/pool/main/libz/libzstd/libzstd1_1.5.5+dfsg2-2build1.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261101T000000Z/pool/main/libz/libzstd/libzstd1_1.5.5+dfsg2-2build1.1_amd64.deb",
       "version": "1.5.5+dfsg2-2build1.1"
     },
     {
