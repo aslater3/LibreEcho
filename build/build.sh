@@ -2580,6 +2580,7 @@ else
     --wifi-patch "$LIDAR_WIFI_PATCH" --wifi-licence "$LIDAR_WIFI_LICENCE" \
     --tinyplay "$RUN/tinyplay" --tinycap "$RUN/tinycap" --tinymix "$RUN/tinymix" \
     --wpa-supplicant "$WPA_SUPPLICANT" \
+    --wifi-config "$IMAGE_WIFI_CONFIG" \
     --ui-bundle "$UI_BUNDLE" --ui-source "$UI_SOURCE" \
     --expected-ui-commit "$ui_commit" --expected-ui-diff-sha256 "$ui_diff_sha" \
     --mdns-runtime "$MDNS_RUNTIME_ROOT" \
@@ -2639,6 +2640,7 @@ else
     --expected-tinycap-sha256 "$tinycap_sha" \
     --expected-tinymix-sha256 "$tinymix_sha" \
     --expected-wpa-supplicant-sha256 "$wpa_supplicant_sha" \
+    --require-wifi-profile \
     --expected-mdns-runtime-manifest-sha256 "$MDNS_RUNTIME_MANIFEST_SHA256" \
     --image-profile "$IMAGE_PROFILE" \
     --service-profile "$SERVICE_PROFILE" \

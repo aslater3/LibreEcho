@@ -72,6 +72,27 @@ class PublicInputTests(unittest.TestCase):
             pipeline,
         )
 
+    def test_lidar_image_packages_and_verifies_the_wifi_profile(self):
+        # Without /etc/wifi/wpa_supplicant.conf libreecho-init never starts
+        # the client supplicant, so Lidar first-boot setup cannot scan or
+        # persist the joined network (SAVE_CONFIG needs update_config=1).
+        pipeline = (ROOT / "build/build.sh").read_text()
+        marker = "=== packaging canonical ARM64 Lidar recovery image ==="
+        self.assertIn(marker, pipeline)
+        lidar = pipeline.split(marker, 1)[1]
+        build, verify = lidar.split("=== independent image verification ===", 1)
+        self.assertIn(
+            '--wpa-supplicant "$WPA_SUPPLICANT" \\\n'
+            '    --wifi-config "$IMAGE_WIFI_CONFIG" \\',
+            build,
+        )
+        lidar_verify = verify.split("\nelse\n", 1)[1]
+        self.assertIn(
+            '--expected-wpa-supplicant-sha256 "$wpa_supplicant_sha" \\\n'
+            '    --require-wifi-profile \\',
+            lidar_verify,
+        )
+
     def test_cleared_records_require_digest_and_https(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "inputs.json"
