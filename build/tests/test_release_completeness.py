@@ -222,6 +222,54 @@ class CompletenessTests(unittest.TestCase):
         self.assertLess(dev.index('prepare-twrp-installs.py'), dev.index('name: Publish development prerelease'))
         self.assertLess(stable.index('prepare-twrp-installs.py'), stable.index('name: Publish stable Product release'))
 
+    def test_check_run_verifies_lidar_without_arm32_twrp_builder(self):
+        import importlib
+        import os
+        import subprocess
+        from nacl.signing import SigningKey
+        from ota_v2_product import digest
+        from ota_v3_product import sign
+        from build.tests import test_target_manifest as target_tests
+
+        adapter = importlib.import_module('prepare-twrp-installs')
+        self.assertEqual(gate.TWRP_TARGETS, adapter.TWRP_TARGETS)
+        self.assertEqual(gate.TWRP_TARGETS, ('radar_puffin', 'biscuit'))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog, boot = target_tests.fixture(root, 'lidar')
+            with boot.open('r+b') as stream:
+                stream.write(b'ANDROID!')
+            run = root / 'run'
+            result = subprocess.run(
+                target_tests.TargetManifestTests().command(catalog, boot, run, 'lidar'),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            shutil.copyfile(boot, run / 'boot.img')
+            signing = SigningKey(bytes.fromhex('12' * 32))
+            key_path = root / 'signing-key.hex'
+            key_path.write_text(signing.encode().hex() + '\n')
+            pub_path = run / 'ota-public-key.hex'
+            pub_path.write_text(signing.verify_key.encode().hex() + '\n')
+            pub_sha, _ = digest(pub_path)
+            ota_path = run / 'libreecho-lidar.ota.tar'
+            sign(run, key_path, pub_path, ota_path, pub_sha)
+            (run / 'CURRENT.candidate').write_text(
+                'board=lidar\n'
+                'ota_format=v3\n'
+                'ota_release=0.14.0\n'
+                'update_channel=dev\n'
+            )
+            builder = root / 'twrp-builder'
+            builder.mkdir()
+            (builder / 'build_install_bundle.py').write_text(
+                'def assemble(*args, **kwargs):\n'
+                '    raise AssertionError("ARM32 TWRP builder must not run for lidar")\n'
+            )
+            with patch.dict(os.environ, {'LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256': pub_sha}):
+                gate.check_run(run, builder, target='lidar')
+
 
 if __name__ == '__main__':
     unittest.main()
