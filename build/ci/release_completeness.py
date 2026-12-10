@@ -26,6 +26,9 @@ from target_registry import DEFAULT, KNOWN_TARGETS, accepted_targets, load_targe
 
 SCHEMA = 'libreecho-release-completeness-v1'
 TARGETS = {target: load_target(target)['release_slug'] for target in KNOWN_TARGETS}
+# Keep in step with build/ci/prepare-twrp-installs.py: Lidar installs
+# through the one-shot Amonet chain and has no ARM32 TWRP builder target.
+TWRP_TARGETS = ('radar_puffin', 'biscuit')
 # Default-target alias kept for the historical single-target callers/tests.
 PROVENANCE = f'libreecho-{TARGETS[DEFAULT]}-release-completeness.json'
 API = 'https://api.github.com/repos/aslater3/LibreEcho'
@@ -287,6 +290,8 @@ def check_run(run, builder, *, target=DEFAULT):
             boot=record(flat / 'boot.img'), ota_public_key=record(flat / 'ota-public-key.hex'),
             features=install_features(plan, data, target=target), amonet={})
         (flat / 'manifest.json').write_text(json.dumps(manifest) + '\n')
+        if target not in TWRP_TARGETS:
+            return
         spec = importlib.util.spec_from_file_location('recovery_builder', builder / 'build_install_bundle.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
