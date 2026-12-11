@@ -1,0 +1,86 @@
+name: Build container image
+
+on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'build/container/**'
+      - 'build/ci/provision-host.sh'
+      - 'build/inputs/reviewed/python-wheels/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Compute the image input digest
+        id: inputs
+        run: |
+          echo "digest=$(bash build/container/inputs-digest.sh)" >> "$GITHUB_OUTPUT"
+      - name: Resolve image name and tags
+        id: image
+        env:
+          OWNER: ${{ github.repository_owner }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          INPUTS: ${{ steps.inputs.outputs.digest }}
+        run: |
+          owner="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          name="ghcr.io/${owner}/libreecho-build"
+          {
+            echo "name=$name"
+            echo "tags<<EOF"
+            echo "$name:inputs-$INPUTS"
+            echo "$name:sha-${GITHUB_SHA::7}"
+            if [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then
+              echo "$name:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@18ce135bb5112fa8ce4ed6c17ab05699d7f3a5e0
+      - uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83
+        with:
+          context: .
+          file: build/container/Containerfile
+          push: true
+          build-args: |
+            LIBREECHO_IMAGE_INPUTS=${{ steps.inputs.outputs.digest }}
+          tags: ${{ steps.image.outputs.tags }}
+      - name: Extract the resolved package list
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}
+        run: |
+          docker pull "$IMAGE"
+          container="$(docker create "$IMAGE")"
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          docker cp "$container:/usr/local/share/libreecho/host-packages.txt" host-packages.txt
+          wc -l host-packages.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: host-packages
+          path: host-packages.txt
+      - name: Record the pushed digest
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          INPUTS: ${{ steps.inputs.outputs.digest }}
+        run: |
+          {
+            echo "Pushed \`$IMAGE@$DIGEST\`"
+            echo
+            echo "- image digest: \`$DIGEST\`"
+            echo "- inputs digest: \`$INPUTS\`"
+            echo "- inputs tag: \`$IMAGE:inputs-$INPUTS\`"
+          } >> "$GITHUB_STEP_SUMMARY"
