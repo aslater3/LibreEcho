@@ -1,0 +1,12 @@
+# Exporting the openWakeWord feature models for the device wake engine
+# (tools/wakeword/export_executorch.py).  The export is deterministic for these
+# exact versions; the resulting digests are pinned in
+# build/inputs/public-inputs.json (wakeword-executorch-melspectrogram and
+# wakeword-executorch-embedding); check with export_executorch.py --check.
+# Install the CPU wheels: pip install --index-url https://download.pytorch.org/whl/cpu \
+#   --extra-index-url https://pypi.org/simple -r requirements-executorch.txt
+torch==2.15.0+cpu
+executorch==1.6.0+cpu
+onnx==1.23.2
+onnxruntime==1.32.0
+numpy==2.5.5

@@ -269,7 +269,7 @@
       "id": "wakeword-payload",
       "name": "openWakeWord runtime and pretrained Alexa-compatible model",
       "version": "source-offer-sha256:8be7517a3f2feff5effe36f259ec2c35e3ffeded779fbfc4386f0c5bcb9833ac",
-      "license": "(MIT AND CC-BY-NC-SA-4.0 AND BSD-3-Clause)",
+      "license": "(CC-BY-NC-SA-4.0 AND BSD-3-Clause AND BSD-2-Clause AND MIT AND Apache-2.0)",
       "release_status": "cleared",
       "distribution_scope": "separate-payload",
       "allowed_release_scopes": [
@@ -285,10 +285,10 @@
       "use_restriction": "noncommercial-model-asset",
       "closed_subcomponents": [
         "tracked-model-hash-contracts",
-        "onnx-runtime-source-commit-pin",
-        "flatbuffers-python-source-pin",
-        "path-independent-ort-build",
-        "serialized-ort-build",
+        "executorch-source-archive-pins",
+        "executorch-program-digest-pins",
+        "path-independent-executorch-build",
+        "serialized-executorch-build",
         "cc-by-nc-sa-attribution-bundle",
         "community-noncommercial-policy-verification"
       ],
