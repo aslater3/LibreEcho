@@ -729,7 +729,9 @@ if [[ "$KERNEL_ARCH" == arm64 ]]; then
     echo "ERROR: missing EFR32 radio source: $LIDAR_EFR32_SOURCE" >&2
     exit 1
   }
-  if [[ "$IMAGE_PROFILE" == ota ]]; then
+  # Thread is opt-in: the hub runs Off and Zigbee with lidar-efr32 alone, and
+  # otbr-agent is built only when both OpenThread inputs are supplied.
+  if [[ "$IMAGE_PROFILE" == ota && ( -n "$OTBR_SOURCE" || -n "$OTBR_DEPS" ) ]]; then
     [[ -x "$OTBR_BUILDER" ]] || {
       echo "ERROR: OpenThread border router builder is missing: $OTBR_BUILDER" >&2
       exit 1
@@ -2406,8 +2408,9 @@ if [[ "$WAKEWORD_ENABLED" == 1 ]]; then
 fi
 fi
 
-# The Thread runtime rides with the OTA image only: the diagnostic image has no
-# responder to register with.
+# The Smart Home Hub rides with the OTA image only: the diagnostic image has no
+# responder to register with.  lidar-efr32 (Off and Zigbee) is always built;
+# the Thread runtime is added only when the OpenThread inputs are supplied.
 LIDAR_EFR32_BINARY=
 lidar_efr32_sha=
 OTBR_AGENT=
@@ -2420,22 +2423,24 @@ if [[ "$KERNEL_ARCH" == arm64 && "$IMAGE_PROFILE" == ota ]]; then
   LIDAR_EFR32_BINARY="$RUN/lidar-efr32"
   lidar_efr32_sha="$(sha256sum "$LIDAR_EFR32_BINARY" | awk '{print $1}')"
   echo "lidar_efr32_sha256=$lidar_efr32_sha"
+  lidar_thread_builder_args=(--lidar-efr32 "$LIDAR_EFR32_BINARY")
 
-  echo "=== building the static ARM32 OpenThread border agent ==="
-  OT_BR_SRC="$OTBR_SOURCE" OTBR_DEPS="$OTBR_DEPS" \
-    ARM_CC="${UI_CROSS}gcc" ARM_CXX="${UI_CROSS}g++" JOBS="$JOBS" \
-    "$OTBR_BUILDER" "$RUN/otbr-build" | tee "$RUN/otbr-build.log"
-  OTBR_AGENT="$RUN/otbr-build/src/agent/otbr-agent"
-  [[ -f "$OTBR_AGENT" && ! -L "$OTBR_AGENT" ]] || {
-    echo "ERROR: OpenThread border agent was not built: $OTBR_AGENT" >&2
-    exit 1
-  }
-  otbr_agent_sha="$(sha256sum "$OTBR_AGENT" | awk '{print $1}')"
-  echo "otbr_agent_sha256=$otbr_agent_sha"
-  lidar_thread_builder_args=(
-    --lidar-efr32 "$LIDAR_EFR32_BINARY"
-    --otbr-agent "$OTBR_AGENT"
-  )
+  if [[ -n "$OTBR_SOURCE" ]]; then
+    echo "=== building the static ARM32 OpenThread border agent ==="
+    OT_BR_SRC="$OTBR_SOURCE" OTBR_DEPS="$OTBR_DEPS" \
+      ARM_CC="${UI_CROSS}gcc" ARM_CXX="${UI_CROSS}g++" JOBS="$JOBS" \
+      "$OTBR_BUILDER" "$RUN/otbr-build" | tee "$RUN/otbr-build.log"
+    OTBR_AGENT="$RUN/otbr-build/src/agent/otbr-agent"
+    [[ -f "$OTBR_AGENT" && ! -L "$OTBR_AGENT" ]] || {
+      echo "ERROR: OpenThread border agent was not built: $OTBR_AGENT" >&2
+      exit 1
+    }
+    otbr_agent_sha="$(sha256sum "$OTBR_AGENT" | awk '{print $1}')"
+    echo "otbr_agent_sha256=$otbr_agent_sha"
+    lidar_thread_builder_args+=(--otbr-agent "$OTBR_AGENT")
+  else
+    echo "=== OpenThread inputs not supplied: Smart Home Hub built for Off and Zigbee only ==="
+  fi
 fi
 
 ssh_builder_args=()
