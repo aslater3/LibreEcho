@@ -163,12 +163,14 @@ says what was tested on which model.
   not already downloaded through **Check for updates**. The reason is now
   reported correctly (see Fixes). Install with **Check for updates** on the
   Stable or Dev channel instead.
-- **900-character multi-phrase announcements on slow on-device voices:** while
-  the announce buffer accepts up to 900 characters, a multi-phrase 900-character
-  spoken request tested with on-device TTS (`southern-female` on Echo Dot) hit
-  `ttsd`'s 5-second inter-phrase streaming gap timeout while synthesizing the
-  second phrase (`announce-900` failed on build `build-87596ea-6223ab76`; a
-  single-phrase 600-character announce completed).
+- **Long announcements stop after the first phrase on on-device voices.**
+  Announcements up to 900 characters are now accepted, but a long announcement
+  that is split into several phrases can stop after the first one when it is
+  spoken with an on-device voice. The voice takes longer to prepare the next
+  phrase than the 5-second pause `ttsd` allows, so the rest is dropped. Seen
+  on both models with `southern-female` (`announce-900`); a 600-character
+  announcement in one phrase played in full. 0.14.6 has the same limit. Keep
+  announcements short, or split them into several calls.
 - **Voice turn without a reply:** when Home Assistant ends a voice turn without
   replying, the ring stays on *thinking* for up to two minutes
   (LibreEcho-UI #541).
@@ -185,30 +187,47 @@ says what was tested on which model.
 
 ## Validation
 
-Tested on Echo Dot 2nd Gen (`biscuit`) against `build-87596ea-6223ab76`
-(`release/0.14.7`, 36 tracked items):
+Tested on build `build-87596ea-6223ab76` (the `release/0.14.7` heads, 36
+tracked items) on one Echo 2nd Gen (`radar_puffin`) and one Echo Dot
+(`biscuit`).
 
-- **Echo Dot 2nd Gen (`biscuit`):** **27 passed**, **1 failed**, **3 n/a**,
-  **5 pending**.
-  - **Passed:** signed OTA from superseded `0.14.7` (`1fc37a04` `slot=a` → `slot=b`),
-    Live `#441` / `Platform#370` `b → a` and steady-state `a → a` transitions with
-    `boot_store_mode=fixed-a`, running `/etc/libreecho/boot-image-id` matching
-    `boot.img`, second normal reboot persistence, smoke, boot-paths, kernel timers
-    and non-RT capture workers, short-cue unclipped capture, 11 dB alarm cue gain,
-    HA timer dismiss via Action button, AirPlay metadata CPU and mDNS restart
-    deferral, runtime mDNS rename, serial-less fallback hostname host test,
-    radio XML titles, media duck level, directional listening ring, Aurora idle
-    cycle, German UI strings, OTA status history, manual-upload
-    `generation_not_assembled`, WebUI voice-engine / alarm-picker + snooze /
-    voice-mode / timezone / simulation (`501`) / wall-clock / device-name /
-    setup-firmware checks.
-  - **Failed:** `announce-900` (`UI#617` — `audiod` accepted 900 chars, `ttsd`
-    hit the 5 s inter-phrase streaming gap timeout on phrase 2/2 with
-    `southern-female`; see [Known issues](#known-issues)).
-  - **N/A:** `bt-discoverable` (Bluetooth kept off by owner choice), plus
-    `sendspin-media` and `sendspin-stale` on local Dot (verified separately by
-    external testers).
-  - **Pending on Dot:** `ha-ring-colours`, `ha-audio-settings` (require live HA
-    voice turn), `network`, and human-assisted `bt-delay` / `bt-windows`.
-- **Echo 2nd Gen (`radar_puffin`):** candidate OTA validation pending (`radar`
-  test unit offline during this pass).
+**Both models**
+
+- **Update path (Product #441, LibreEcho-Platform #370).** On the Echo Dot: a
+  signed update from an earlier 0.14.7 build moved slot a → b and confirmed;
+  the fixed updater then moved b → a and a → a, keeping the boot image fixed on
+  slot a, with the running boot image matching the one on flash; the slot and
+  update stayed the same across a second normal reboot. On the Echo 2nd Gen: a
+  unit left on slot b by two failed development installs updated b → a with
+  the device updater (the same download and install the control centre runs)
+  and confirmed the new slot (start-up ready 55 s, 3 of 3
+  health probes); it came back on the same slot and update after an unplanned
+  power cut.
+- **Fixes checked on both units:** start-up and feature start, kernel timers
+  and capture workers not real-time, short sounds played whole, alarm and
+  timer ring about 11 dB louder than chirps, the Action button dismissing a
+  ringing Home Assistant timer, AirPlay metadata no longer using the CPU,
+  AirPlay kept playing across a discovery restart, renamed device found by
+  mDNS, radio XML titles, media duck level, directional listening ring, Aurora
+  idle light, German interface, update status history, voice engine and voice
+  mode switching, time zone names, setup Wi-Fi firmware reason, simulation
+  reported unavailable, Wall Clock off by default, device name, and the alarm
+  picker with snooze. The hostname fallback was tested on the host only.
+- **Echo Dot only:** a manually uploaded update the device had not downloaded
+  is refused with `generation_not_assembled`.
+- **Echo 2nd Gen only:** Bluetooth discoverable on and off without an error.
+- **Failed on both:** `announce-900`, see
+  [Known issues](#known-issues).
+
+**Not yet tested on hardware**
+
+- Wi-Fi that associates late, a lost default route and DHCP with no router
+  (LibreEcho-UI #534, #597); covered by host tests.
+- Home Assistant voice turns using the saved ring colours (LibreEcho-UI #555)
+  and the `audio_settings` fix for Home Assistant 2026.12 (Product #408,
+  LibreEcho-UI #558) on this build; the latter was checked on a hot-staged
+  0.14.7 development build before merge.
+- Bluetooth video sync with a phone (LibreEcho-UI #621) and Windows audio
+  (LibreEcho-UI #554).
+- Sendspin on this build; checked separately by community testers.
+- On the Echo 2nd Gen: a manual update upload, and a second deliberate reboot.
