@@ -496,6 +496,10 @@ BOOT_ENVELOPE_GENERATOR="$IMAGE_TOOLS_DIR/generate_boot_envelope.py"
 # the sole tree.
 LIDAR_WIFI_PATCH="${LIBREECHO_LIDAR_WIFI_PATCH:-$INPUTS/mt7668pr2h.bin}"
 LIDAR_WIFI_LICENCE="${LIBREECHO_LIDAR_WIFI_LICENCE:-$INPUTS/LICENCE.mediatek}"
+LIDAR_EFR32_SOURCE="$LIDAR_TOOLS_DIR/efr32/lidar-efr32.c"
+OTBR_BUILDER="$LIDAR_TOOLS_DIR/otbr/build_otbr.sh"
+OTBR_SOURCE="${LIBREECHO_OTBR_SOURCE:-}"
+OTBR_DEPS="${LIBREECHO_OTBR_DEPS:-}"
 # The ARM32 v1 bridge is the default for both legacy targets. Lidar only ships
 # signed v3 OTA images, because its boot chain has no v1 updater slot.
 if [[ -z "$OTA_FORMAT" ]]; then
@@ -721,6 +725,26 @@ if [[ "$KERNEL_ARCH" == arm64 ]]; then
     echo "ERROR: missing or unsafe MediaTek firmware licence: $LIDAR_WIFI_LICENCE" >&2
     exit 1
   }
+  [[ -f "$LIDAR_EFR32_SOURCE" && ! -L "$LIDAR_EFR32_SOURCE" ]] || {
+    echo "ERROR: missing EFR32 radio source: $LIDAR_EFR32_SOURCE" >&2
+    exit 1
+  }
+  # Thread is opt-in: the hub runs Off and Zigbee with lidar-efr32 alone, and
+  # otbr-agent is built only when both OpenThread inputs are supplied.
+  if [[ "$IMAGE_PROFILE" == ota && ( -n "$OTBR_SOURCE" || -n "$OTBR_DEPS" ) ]]; then
+    [[ -x "$OTBR_BUILDER" ]] || {
+      echo "ERROR: OpenThread border router builder is missing: $OTBR_BUILDER" >&2
+      exit 1
+    }
+    [[ -n "$OTBR_SOURCE" && -d "$OTBR_SOURCE" && ! -L "$OTBR_SOURCE" ]] || {
+      echo "ERROR: set LIBREECHO_OTBR_SOURCE to the pinned ot-br-posix checkout" >&2
+      exit 1
+    }
+    [[ -n "$OTBR_DEPS" && -d "$OTBR_DEPS" && ! -L "$OTBR_DEPS" ]] || {
+      echo "ERROR: set LIBREECHO_OTBR_DEPS to the build_otbr_deps.sh prefix" >&2
+      exit 1
+    }
+  fi
 fi
 [[ -f "$OTA_PUBLIC_KEY" && ! -L "$OTA_PUBLIC_KEY" ]] || { echo "ERROR: missing OTA public key" >&2; exit 1; }
 if [[ "$IMAGE_PROFILE" == ota && "$OTA_SIGNING_MODE" == local ]]; then
@@ -2384,6 +2408,41 @@ if [[ "$WAKEWORD_ENABLED" == 1 ]]; then
 fi
 fi
 
+# The Smart Home Hub rides with the OTA image only: the diagnostic image has no
+# responder to register with.  lidar-efr32 (Off and Zigbee) is always built;
+# the Thread runtime is added only when the OpenThread inputs are supplied.
+LIDAR_EFR32_BINARY=
+lidar_efr32_sha=
+OTBR_AGENT=
+otbr_agent_sha=
+lidar_thread_builder_args=()
+if [[ "$KERNEL_ARCH" == arm64 && "$IMAGE_PROFILE" == ota ]]; then
+  echo "=== building static ARM32 EFR32 radio tool ==="
+  "${UI_CROSS}gcc" -O2 -Wall -Wextra -Werror -static \
+    -o "$RUN/lidar-efr32" "$LIDAR_EFR32_SOURCE" 2>&1 | tee "$RUN/lidar-efr32-build.log"
+  LIDAR_EFR32_BINARY="$RUN/lidar-efr32"
+  lidar_efr32_sha="$(sha256sum "$LIDAR_EFR32_BINARY" | awk '{print $1}')"
+  echo "lidar_efr32_sha256=$lidar_efr32_sha"
+  lidar_thread_builder_args=(--lidar-efr32 "$LIDAR_EFR32_BINARY")
+
+  if [[ -n "$OTBR_SOURCE" ]]; then
+    echo "=== building the static ARM32 OpenThread border agent ==="
+    OT_BR_SRC="$OTBR_SOURCE" OTBR_DEPS="$OTBR_DEPS" \
+      ARM_CC="${UI_CROSS}gcc" ARM_CXX="${UI_CROSS}g++" JOBS="$JOBS" \
+      "$OTBR_BUILDER" "$RUN/otbr-build" | tee "$RUN/otbr-build.log"
+    OTBR_AGENT="$RUN/otbr-build/src/agent/otbr-agent"
+    [[ -f "$OTBR_AGENT" && ! -L "$OTBR_AGENT" ]] || {
+      echo "ERROR: OpenThread border agent was not built: $OTBR_AGENT" >&2
+      exit 1
+    }
+    otbr_agent_sha="$(sha256sum "$OTBR_AGENT" | awk '{print $1}')"
+    echo "otbr_agent_sha256=$otbr_agent_sha"
+    lidar_thread_builder_args+=(--otbr-agent "$OTBR_AGENT")
+  else
+    echo "=== OpenThread inputs not supplied: Smart Home Hub built for Off and Zigbee only ==="
+  fi
+fi
+
 ssh_builder_args=()
 ssh_verifier_args=()
 dropbear_sha=
@@ -2585,6 +2644,7 @@ else
     --expected-ui-commit "$ui_commit" --expected-ui-diff-sha256 "$ui_diff_sha" \
     --mdns-runtime "$MDNS_RUNTIME_ROOT" \
     "${ssh_builder_args[@]}" \
+    "${lidar_thread_builder_args[@]}" \
     --output "$RUN/boot.img" \
     --ramdisk-output "$RUN/boot.ramdisk.cpio.xz" \
     --manifest "$RUN/manifest.json" | tee "$RUN/build.log"
@@ -2882,6 +2942,7 @@ components_manifest_sha="$(sha256sum "$COMPONENTS_MANIFEST" | awk '{print $1}')"
 
 boot_envelope_record=
 lidar_image_record=
+lidar_radio_record=
 if [[ "$KERNEL_ARCH" == arm ]]; then
   boot_envelope_record="boot_envelope=$BOOT_ENVELOPE
 boot_envelope_sha256=$(sha256sum "$BOOT_ENVELOPE" | awk '{print $1}')"
@@ -2895,6 +2956,10 @@ else
 lidar_wifi_patch_sha256=$lidar_wifi_patch_sha
 lidar_wifi_licence=$LIDAR_WIFI_LICENCE
 lidar_wifi_licence_sha256=$lidar_wifi_licence_sha"
+  lidar_radio_record="lidar_efr32=$LIDAR_EFR32_BINARY
+lidar_efr32_sha256=$lidar_efr32_sha
+otbr_agent=$OTBR_AGENT
+otbr_agent_sha256=$otbr_agent_sha"
 fi
 
 cat > "$RUN/provenance.txt" <<EOF
@@ -2935,6 +3000,7 @@ boot_image=$RUN/boot.img
 boot_image_sha256=$bootsha
 $boot_envelope_record
 $lidar_image_record
+$lidar_radio_record
 components_manifest=$COMPONENTS_MANIFEST
 components_manifest_sha256=$components_manifest_sha
 component_timing=$RUN/component-timing.log
@@ -3063,6 +3129,7 @@ boot_image=$RUN/boot.img
 boot_image_sha256=$bootsha
 $boot_envelope_record
 $lidar_image_record
+$lidar_radio_record
 components_manifest=$COMPONENTS_MANIFEST
 components_manifest_sha256=$components_manifest_sha
 component_timing=$RUN/component-timing.log

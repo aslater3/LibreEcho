@@ -3462,8 +3462,15 @@ class LidarDonorArtifactGateTests(unittest.TestCase):
         return path
 
     def test_accepts_a_clean_artifact(self) -> None:
-        PREPARE_RELEASE.reject_donor_derived_artifacts(
-            [self.artifact("ota.tar")], rules=LIDAR_RULES)
+        # The radio gate opens supported containers, so the clean fixture must
+        # be a real tar rather than a plain file carrying a .tar name.
+        path = self.root / "ota.tar"
+        payload = b"clean release payload"
+        with tarfile.open(path, "w") as archive:
+            info = tarfile.TarInfo("payload.bin")
+            info.size = len(payload)
+            archive.addfile(info, io.BytesIO(payload))
+        PREPARE_RELEASE.reject_donor_derived_artifacts([path], rules=LIDAR_RULES)
 
     def test_refuses_an_mtk_preloader_lk_or_tee_header(self) -> None:
         path = self.artifact("boot.img", b"\x88\x16\x88\x58" + b"\0" * 60)
@@ -3488,6 +3495,20 @@ class LidarDonorArtifactGateTests(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 path = self.artifact(name, data)
+                PREPARE_RELEASE.reject_donor_derived_artifacts([path])
+                with self.assertRaises(SystemExit):
+                    PREPARE_RELEASE.reject_donor_derived_artifacts(
+                        [path], rules=LIDAR_RULES)
+
+    def test_refuses_gbl_by_extension_magic_and_name(self) -> None:
+        for name, data in (
+            ("radio.gbl", b"whatever"),
+            ("blob.bin", bytes.fromhex("eb17a603") + b"\0" * 60),
+            ("xncp-fw.bin", b"renamed radio image"),
+        ):
+            with self.subTest(name=name):
+                path = self.artifact(name, data)
+                # Other targets' release scans are unchanged.
                 PREPARE_RELEASE.reject_donor_derived_artifacts([path])
                 with self.assertRaises(SystemExit):
                     PREPARE_RELEASE.reject_donor_derived_artifacts(
