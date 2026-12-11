@@ -130,6 +130,13 @@ by that license. Recipients must preserve attribution, use the models
 noncommercially, indicate modifications, and ShareAlike any adaptations. The
 full legal text and exact model hashes are embedded.
 
+The wake daemon runs the models on ExecuTorch with the XNNPACK delegate
+(ExecuTorch and XNNPACK BSD-3-Clause; pthreadpool and cpuinfo BSD-2-Clause;
+FP16 and FXdiv MIT; FlatCC runtime Apache-2.0), statically linked and built from
+digest-pinned source archives. The melspectrogram and embedding models are also
+embedded in the daemon converted, without other change, to ExecuTorch programs
+by `tools/wakeword/export_executorch.py`; the original ONNX files ship beside it.
+
 “Alexa” is a trademark of Amazon.com, Inc. The compatibility identifier does
 not imply Amazon sponsorship or endorsement.
 

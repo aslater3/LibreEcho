@@ -551,6 +551,8 @@ NAMES = {
     "wakeword-alexa": "alexa_v0.1.onnx",
     "wakeword-embedding": "embedding_model.onnx",
     "wakeword-melspectrogram": "melspectrogram.onnx",
+    "wakeword-executorch-melspectrogram": "wakeword-executorch/melspectrogram.pte",
+    "wakeword-executorch-embedding": "wakeword-executorch/embedding.pte",
     "libsodium": "libsodium-1.0.18.tar.gz",
     "speexdsp": "speexdsp-SpeexDSP-1.2.1.tar.gz",
     "tinyalsa": "tinyalsa-e43025bbf702eb7dd8edd48c1eb50530c60f1de8.tar.gz",
