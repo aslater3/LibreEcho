@@ -32,6 +32,17 @@ class InstallerGuidance359(unittest.TestCase):
         self.assertIn("https://github.com/aslater3/LibreEcho/issues/359", entry)
 
 
+class InstallerGuidance367(unittest.TestCase):
+    def test_stop_and_report(self):
+        guide = (ROOT / "docs/install/README.md").read_text()
+        heading = "### Installer reports `unlock_status` is `false`"
+        self.assertIn(heading, guide)
+        entry = guide.split(heading, 1)[1].split("\n### ", 1)[0]
+        self.assertIn("Stop here. Do not retry", entry)
+        self.assertIn("redacted error text", entry)
+        self.assertIn("https://github.com/aslater3/LibreEcho/issues/367", entry)
+
+
 def load_installer_module():
     """Load the published installer as a module so its helpers can be exercised."""
     spec = importlib.util.spec_from_file_location("installer", INSTALLER)

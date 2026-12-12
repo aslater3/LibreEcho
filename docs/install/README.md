@@ -540,6 +540,15 @@ Remove serial numbers, MAC addresses and account details.
 These are hard stops. The installer does not retry them. Preserve the log and the
 exact error text, and do not try another payload.
 
+### Installer reports `unlock_status` is `false`
+
+Installation has not succeeded. This status alone does not tell you
+whether the device was changed or whether it will boot.
+Stop here. Do not retry or edit the saved installer state.
+Share only the model, release tag and redacted error text in
+[issue #367](https://github.com/aslater3/LibreEcho/issues/367).
+Remove serial numbers, MAC addresses and account details.
+
 ### Installer reports a write failure
 
 Stop and note the error message. Do not try a different partition or image. Ask
