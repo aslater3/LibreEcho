@@ -259,7 +259,10 @@ class UserdataSparseTests(unittest.TestCase):
             raw, metadata = build(root, reported, INSTALLER.USERDATA_DEFAULT_GEOMETRY_MAX_BYTES)
             with self.assertRaisesRegex(INSTALLER.InstallerError, "write budget"):
                 INSTALLER._write_userdata_sparse(raw, root / "default.sparse", reported, metadata)
-            for size in (reported, INSTALLER.USERDATA_MAX_BYTES):
+            limit = INSTALLER.USERDATA_DEFAULT_GEOMETRY_MAX_BYTES
+            for size in (limit - 4096, limit, limit + 4096,
+                         2**31 - 4096, 2**31, 2**31 + 4096,
+                         reported, INSTALLER.USERDATA_MAX_BYTES):
                 with self.subTest(size=hex(size)):
                     raw, metadata = build(root, size, size)
                     self.assertIn("LIBREECHO_DATA", metadata)
