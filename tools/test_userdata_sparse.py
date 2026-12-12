@@ -176,6 +176,78 @@ class UserdataSparseTests(unittest.TestCase):
                 INSTALLER._write_userdata_sparse(raw, sparse, blocks * 4096, report(blocks, ((blocks - 1, blocks - 1),)))
             self.assertFalse(sparse.exists())
 
+    def test_reviewed_layouts_keep_default_mke2fs_geometry(self):
+        sizes = (INSTALLER.USERDATA_BYTES, INSTALLER.USERDATA_VARIANT_BYTES,
+                 INSTALLER.USERDATA_RADAR_STOCK_BYTES, INSTALLER.USERDATA_BISCUIT_STOCK_BYTES)
+        for size in sizes:
+            with self.subTest(size=hex(size)):
+                argv = INSTALLER._userdata_mke2fs_argv(Path("mke2fs"), "^64bit", size - size % 4096, Path("raw"))
+                self.assertNotIn("-J", argv)
+                self.assertNotIn("-N", argv)
+                self.assertEqual(argv[argv.index("-O") + 1], "^64bit")
+
+    def test_large_userdata_formatter_passes_bounded_geometry(self):
+        # Reported Radar unit: userdata 0x137ffbe00 bytes; default mkfs allocated
+        # 159498240 bytes and the installer refused to flash.
+        size = 0x137FFBE00
+        commands = []
+
+        def run(argv, timeout, **kwargs):
+            commands.append(list(argv))
+            if argv[0] == "env":
+                blocks = (size - size % 4096) // 4096
+                return subprocess.CompletedProcess(argv, 0, report(blocks, ((2, blocks - 1),)), "")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in ("mke2fs", "dumpe2fs", "fastboot"):
+                (root / name).write_text("fixture")
+            with mock.patch.object(INSTALLER, "verify_fastboot_product", return_value="radar_puffin"), \
+                 mock.patch.object(INSTALLER, "_fastboot_partition_size", return_value=size), \
+                 mock.patch.object(INSTALLER, "_run_command", side_effect=run), \
+                 mock.patch.object(INSTALLER, "_run_command_with_heartbeat") as flash, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                INSTALLER.format_userdata_in_fastboot(str(root / "fastboot"), "TEST", 120)
+            flash.assert_called_once()
+        mke2fs = next(c for c in commands if "LIBREECHO_DATA" in c)
+        self.assertTrue(mke2fs[mke2fs.index("-O") + 1].endswith(",^resize_inode"))
+        self.assertEqual(mke2fs[mke2fs.index("-J") + 1], "size=32")
+        self.assertEqual(mke2fs[mke2fs.index("-N") + 1], "81920")
+
+    @unittest.skipUnless(shutil.which("mke2fs") and shutil.which("dumpe2fs"), "needs e2fsprogs")
+    def test_real_mkfs_of_large_userdata_fits_lk_budget(self):
+        mke2fs, dumpe2fs = Path(shutil.which("mke2fs")), shutil.which("dumpe2fs")
+
+        def build(root, size, argv_size):
+            raw = root / "raw"
+            raw.unlink(missing_ok=True)
+            with raw.open("wb") as stream:
+                stream.truncate(size)
+            features = INSTALLER._userdata_ext4_features(mke2fs, root, 60)
+            argv = INSTALLER._userdata_mke2fs_argv(mke2fs, features, argv_size, raw)
+            subprocess.run(argv, check=True, capture_output=True, timeout=300)
+            metadata = subprocess.run(["env", "LC_ALL=C", dumpe2fs, str(raw)], check=True,
+                                      capture_output=True, text=True, timeout=300).stdout
+            return raw, metadata
+
+        with tempfile.TemporaryDirectory() as temporary, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(temporary)
+            reported = INSTALLER._validate_userdata_partition_size(0x137FFBE00, "radar_puffin")
+            # Default geometry reproduces the reported refusal.
+            raw, metadata = build(root, reported, INSTALLER.USERDATA_DEFAULT_GEOMETRY_MAX_BYTES)
+            with self.assertRaisesRegex(INSTALLER.InstallerError, "write budget"):
+                INSTALLER._write_userdata_sparse(raw, root / "default.sparse", reported, metadata)
+            for size in (reported, INSTALLER.USERDATA_MAX_BYTES):
+                with self.subTest(size=hex(size)):
+                    raw, metadata = build(root, size, size)
+                    self.assertIn("LIBREECHO_DATA", metadata)
+                    sparse = root / f"{size}.sparse"
+                    count = INSTALLER._write_userdata_sparse(raw, sparse, size, metadata)
+                    self.assertLessEqual(count, 64 * 1024 * 1024)
+                    self.assertEqual(INSTALLER._validate_android_sparse_image(sparse, size), count)
+                    sparse.unlink()
+
     def test_original_guard_reproduces_reported_dense_sparse_failure(self):
         for size in (0x41380000, 0x41B80000):
             with self.subTest(size=hex(size)), tempfile.TemporaryDirectory() as temporary:
