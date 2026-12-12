@@ -527,6 +527,14 @@ builds listed for `radar_puffin`. Use the exact archive named in the table
 above. The Echo Dot accepts any non-empty LK build; the default payload covers
 builds without a reviewed mapping.
 
+### Browser installer: no pinned unlock payload
+
+The browser installer has not confirmed compatibility with this build.
+Stop here. Do not retry with another installer or substitute files.
+Share only the model, release tag and redacted error text in
+[issue #359](https://github.com/aslater3/LibreEcho/issues/359).
+Remove serial numbers, MAC addresses and account details.
+
 ### The brick step reports `eMMC-RO` or `Device mismatch`
 
 These are hard stops. The installer does not retry them. Preserve the log and the
