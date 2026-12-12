@@ -1202,7 +1202,7 @@ USERDATA_FEATURE_PROBE_BYTES = 16 * 1024 * 1024
 # journal and ~80k inodes, without the offline-resize GDT reservation that
 # nothing on the device uses. That allocates ~53 MiB at every size up to
 # USERDATA_MAX_BYTES.
-USERDATA_DEFAULT_GEOMETRY_MAX_BYTES = 2 * 1024 * 1024 * 1024
+USERDATA_DEFAULT_GEOMETRY_MAX_BYTES = (max(USERDATA_RADAR_STOCK_BYTES, USERDATA_BISCUIT_STOCK_BYTES) // 4096) * 4096
 USERDATA_LARGE_JOURNAL_MIB = 32
 USERDATA_LARGE_INODES = 81920
 
@@ -1213,6 +1213,13 @@ def _userdata_mke2fs_argv(mke2fs: Path, features: str, size: int, raw: Path) -> 
     if size > USERDATA_DEFAULT_GEOMETRY_MAX_BYTES:
         features += ",^resize_inode"
         geometry = ["-J", f"size={USERDATA_LARGE_JOURNAL_MIB}", "-N", str(USERDATA_LARGE_INODES)]
+    # mke2fs drops very short final groups. Spread the blocks across the
+    # same number of groups, rounding group size up to a multiple of eight.
+    blocks = size // 4096
+    if 0 < blocks % 32768 < 4096:
+        groups = (blocks + 32767) // 32768
+        per_group = ((blocks + groups * 8 - 1) // (groups * 8)) * 8
+        geometry.extend(["-g", str(per_group)])
     return [str(mke2fs), "-F", "-t", "ext4", "-b", "4096", "-L", "LIBREECHO_DATA",
             "-m", "0", "-O", features, *geometry,
             "-E", "lazy_itable_init=0,lazy_journal_init=0", str(raw)]
