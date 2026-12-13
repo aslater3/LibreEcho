@@ -162,7 +162,9 @@ def compare_boot(dev, stable):
     for name in sorted(set(ea) | set(eb)):
         if ea.get(name) == eb.get(name):
             continue
-        if name == BOOT_IMAGE_ID_PATH and name in ea and name in eb:
+        # Only the final field (content digest) may vary, not CPIO metadata.
+        if (name == BOOT_IMAGE_ID_PATH and name in ea and name in eb
+                and ea[name][:-1] == eb[name][:-1]):
             problems += boot_image_id_problems(dev, 'dev')
             problems += boot_image_id_problems(stable, 'stable')
             channel.append(name)

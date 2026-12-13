@@ -17,12 +17,14 @@ spec.loader.exec_module(pp)
 PAGE = 2048
 
 
-def newc(files):
+def newc(files, id_metadata=None):
     out = bytearray()
     entries = [('.', 0o40755, b'')] + [(n, 0o100644, d) for n, d in files.items()]
     for ino, (name, mode, data) in enumerate(entries + [('TRAILER!!!', 0, b'')], 1):
         raw = name.encode() + b'\0'
         fields = [ino, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(raw), 0]
+        if name == pp.BOOT_IMAGE_ID_PATH and id_metadata is not None:
+            fields[1:5] = id_metadata
         out += b'070701' + b''.join(b'%08X' % f for f in fields) + raw
         out += bytes(-len(out) % 4)
         out += data
@@ -31,10 +33,10 @@ def newc(files):
 
 
 def boot(kernel=b'K' * 5000, files=None, cmdline=b'console=ttyS0', boot_id=b'\x11' * 20,
-         image_id=None, footer_id=None):
+         image_id=None, footer_id=None, id_metadata=None):
     files = {'init': b'#!/bin/sh\n', 'sbin/adbd': b'adbd-dev',
              'etc/libreecho/update-channel': b'dev\n', **(files or {})}
-    ramdisk = lzma.compress(newc(files), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32)
+    ramdisk = lzma.compress(newc(files, id_metadata), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32)
     header = bytearray(PAGE)
     header[:8] = b'ANDROID!'
     header[8:40] = struct.pack('<8I', len(kernel), 0x40008000, len(ramdisk), 0x45000000,
@@ -96,6 +98,15 @@ class BootParityTests(unittest.TestCase):
         problems, channel = pp.compare_boot(dev, stable)
         self.assertEqual(problems, [])
         self.assertEqual(channel, ['etc/libreecho/boot-image-id', 'sbin/adbd'])
+
+    def test_boot_image_id_only_exempts_content(self):
+        dev = id_boot(b'a' * 64)
+        for metadata in ((0o120777, 0, 0, 1), (0o100600, 0, 0, 1),
+                         (0o100644, 1, 0, 1), (0o100644, 0, 1, 1), (0o100644, 0, 0, 2)):
+            with self.subTest(metadata=metadata):
+                stable = id_boot(b'b' * 64, id_metadata=metadata)
+                self.assertEqual(pp.compare_boot(dev, stable),
+                                 (['ramdisk changes etc/libreecho/boot-image-id'], []))
 
     def test_boot_image_id_must_match_its_footer(self):
         problems, _ = pp.compare_boot(id_boot(b'a' * 64),
