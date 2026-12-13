@@ -87,7 +87,7 @@ class PointerTests(unittest.TestCase):
     def test_dev_request_cli_accepts_both_targets_and_nightly_policy(self):
         from unittest.mock import patch
         from types import SimpleNamespace
-        for target in ('radar_puffin', 'biscuit'):
+        for target in ('radar_puffin', 'biscuit', 'lidar'):
             request = self.root/'release-request.json'
             request.write_text(json.dumps(dict(schema='libreecho-release-request-v1',
                                               purpose='dev', publish=True, channel='dev')))

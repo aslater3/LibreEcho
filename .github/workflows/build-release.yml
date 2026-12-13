@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       targets:
-        description: Comma-separated known targets (radar_puffin or radar_puffin,biscuit)
+        description: Comma-separated targets (radar_puffin, biscuit, lidar); Lidar publication requires hardware acceptance
         required: true
         default: radar_puffin
         type: string
@@ -77,6 +77,7 @@ jobs:
       ui_sha: ${{ steps.resolve.outputs.ui_sha }}
       source_set_id: ${{ steps.resolve.outputs.source_set_id }}
       build_families: ${{ steps.families.outputs.build_families }}
+      requested_targets: ${{ inputs.targets || 'radar_puffin' }}
       purpose: ${{ steps.resolve.outputs.purpose }}
       channel: ${{ steps.resolve.outputs.channel }}
       release_version: ${{ steps.resolve.outputs.release_version }}
@@ -358,6 +359,7 @@ jobs:
             build.tests.test_multi_target \
             build.tests.test_release_route \
             build.tests.test_publish_dev_pointer \
+            build.tests.test_lidar_ota_backend \
             build.tests.test_publish_v3_pointer \
             build.tests.test_target_manifest \
             build.tests.test_ota_v3_release \
@@ -1474,6 +1476,7 @@ jobs:
         env:
           BUILD_PURPOSE: ${{ needs.resolve-and-preflight.outputs.purpose }}
           TARGETS: ${{ matrix.targets }}
+          REQUESTED_TARGETS: ${{ needs.resolve-and-preflight.outputs.requested_targets }}
           RELEASE_CHANNEL: ${{ needs.resolve-and-preflight.outputs.channel }}
           RELEASE_VERSION: ${{ needs.resolve-and-preflight.outputs.release_version }}
           RELEASE_NOTES: ${{ needs.resolve-and-preflight.outputs.release_notes }}
@@ -1496,6 +1499,7 @@ jobs:
               "purpose": os.environ["BUILD_PURPOSE"],
               "publish": os.environ["BUILD_PURPOSE"] != "sandbox",
               "targets": os.environ["TARGETS"].split(","),
+              "requested_targets": os.environ["REQUESTED_TARGETS"].split(","),
               "channel": os.environ["RELEASE_CHANNEL"],
               "version": os.environ["RELEASE_VERSION"],
               "release_tag": (f"radar-puffin-v{os.environ['RELEASE_VERSION']}"

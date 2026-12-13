@@ -341,7 +341,7 @@ class Tests(unittest.TestCase):
  def test_stable_publisher_installs_reviewed_verifier_closure(self):
   import os, subprocess, tempfile, textwrap, venv
   stable = PUBLISH.split('  publish-stable:', 1)[1]
-  self.assertEqual(stable.count('LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256: ${{ vars.LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256 }}'), 2)
+  self.assertEqual(stable.count('LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256: ${{ vars.LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256 }}'), 3)
   marker = '      - name: Install reviewed OTA verification dependencies'
   self.assertIn(marker, stable)
   self.assertIn("python-version: '3.11'", stable)
@@ -499,12 +499,15 @@ class Tests(unittest.TestCase):
     request = Path(tmp)/'release-request.json'
     env = dict(os.environ, BUILD_PURPOSE=purpose,
                RELEASE_CHANNEL='stable' if purpose == 'prd' else 'dev',
-               RELEASE_VERSION='', RELEASE_NOTES='', TARGETS='radar_puffin', SSH_ENABLED='0')
+               RELEASE_VERSION='', RELEASE_NOTES='', TARGETS='radar_puffin',
+               REQUESTED_TARGETS='radar_puffin,lidar', SSH_ENABLED='0')
     result = subprocess.run(['python3', '-c', textwrap.dedent(body), str(request)],
                             env=env, capture_output=True, text=True)
     self.assertEqual(result.returncode, 0, result.stderr)
     data = json.loads(request.read_text())
     self.assertEqual(data['purpose'], purpose)
+    self.assertEqual(data['targets'], ['radar_puffin'])
+    self.assertEqual(data['requested_targets'], ['radar_puffin', 'lidar'])
     self.assertIs(data['publish'], purpose != 'sandbox')
     self.assertEqual(data['schema'], 'libreecho-release-request-v1')
 
