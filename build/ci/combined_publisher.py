@@ -7,6 +7,7 @@ import shutil
 import tempfile
 from pathlib import Path
 from target_registry import DEFAULT, asset_prefix, descriptor_sha256, load_target
+from release_completeness import TWRP_TARGETS
 
 
 def checksum_members(output, sums):
@@ -58,7 +59,7 @@ def validate_combined_publisher(output, tag, validator, key_digest):
         slug = load_target(target)['release_slug']
         twrp = {'libreecho-' + slug + '-install.zip', 'libreecho-' + slug + '-bundle.manifest'}
         target_sums = output / f'libreecho-{tag}-{slug}-TWRPINSTALL-SHA256SUMS'
-        if twrp_sums:
+        if twrp_sums and target in TWRP_TARGETS:
             expected = twrp | ({'libreecho-install.zip', 'bundle.manifest'} if target == DEFAULT else set())
             if checksum_members(output, target_sums) != expected:
                 raise ValueError('target TWRP inventory mismatch')
