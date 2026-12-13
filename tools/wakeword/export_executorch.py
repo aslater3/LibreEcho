@@ -70,24 +70,28 @@ def initializers(path):
 
 
 class MelSpectrogram(torch.nn.Module):
-    """melspectrogram.onnx up to the dB conversion, same weights and op order.
+    """melspectrogram.onnx up to the dB conversion, same weights.
 
-    The ONNX graph's final floor (max(db, amax(db) - 80)) is applied by the
-    engine: amax over the window has no XNNPACK kernel.
+    The STFT runs as one matmul of the eight 512-sample frames against the
+    real and imaginary weights side by side, which XNNPACK runs faster than
+    the two strided convolutions. The ONNX graph's final floor
+    (max(db, amax(db) - 80)) is applied by the engine: amax over the window
+    has no XNNPACK kernel.
     """
 
     def __init__(self, path):
         super().__init__()
         weights = initializers(path)
-        self.register_buffer("real", weights["0.stft.conv_real.weight"])
-        self.register_buffer("imag", weights["0.stft.conv_imag.weight"])
+        stft = torch.cat((weights["0.stft.conv_real.weight"],
+                          weights["0.stft.conv_imag.weight"]))
+        self.register_buffer("stft", stft.reshape(514, 512).t().contiguous())
         self.register_buffer("mel", weights["1.melW"].t().contiguous())
 
     def forward(self, audio):
-        real = torch.nn.functional.conv1d(audio, self.real, stride=160)
-        imag = torch.nn.functional.conv1d(audio, self.imag, stride=160)
-        real = real.transpose(1, 2)
-        imag = imag.transpose(1, 2)
+        rows = audio.reshape(11, 160)
+        frames = torch.cat([rows[i:i + 8] for i in range(4)], dim=1)[:, :512]
+        spectrum = torch.mm(frames, self.stft).reshape(1, 8, 514)
+        real, imag = spectrum[..., :257], spectrum[..., 257:]
         power = real * real + imag * imag
         mel = torch.nn.functional.linear(power, self.mel)
         return torch.log(torch.clamp(mel, min=1e-10)) * (10.0 / 2.3025851)
