@@ -228,7 +228,7 @@ class Tests(unittest.TestCase):
   # qemu-arm-static is staged from a digest-pinned deb so the wpa/connectivity
   # runtime contract checks can execute built ARM binaries on the runner.
   self.assertIn('Stage qemu-arm-static for runtime contract checks', W)
-  self.assertIn('qemu-user-static_8.2.2+ds-0ubuntu1.18_amd64.deb', W)
+  self.assertIn('https://launchpad.net/ubuntu/+archive/primary/+files/qemu-user-static_8.2.2+ds-0ubuntu1.18_amd64.deb', W)
   self.assertIn('5bb397f66063efa349f6fd5cb3b68cd96f29edd0994e4ba5115cf0859a716bf0', W)
   # The DTB contract verifier requires fdtget; stage the digest-pinned dtc
   # and libfdt debs into host-bin (already on PATH).
@@ -338,7 +338,9 @@ class Tests(unittest.TestCase):
  def test_stable_publisher_installs_reviewed_verifier_closure(self):
   import os, subprocess, tempfile, textwrap, venv
   stable = PUBLISH.split('  publish-stable:', 1)[1]
-  self.assertEqual(stable.count('LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256: ${{ vars.LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256 }}'), 2)
+  # Preparation, publication, and the optional verified mirror handoff each
+  # receive the same trust anchor; the handoff adds no signing authority.
+  self.assertEqual(stable.count('LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256: ${{ vars.LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256 }}'), 3)
   marker = '      - name: Install reviewed OTA verification dependencies'
   self.assertIn(marker, stable)
   self.assertIn("python-version: '3.11'", stable)
