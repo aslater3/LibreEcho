@@ -228,7 +228,7 @@ class Tests(unittest.TestCase):
   # qemu-arm-static is staged from a digest-pinned deb so the wpa/connectivity
   # runtime contract checks can execute built ARM binaries on the runner.
   self.assertIn('Stage qemu-arm-static for runtime contract checks', W)
-  self.assertIn('qemu-user-static_8.2.2+ds-0ubuntu1.18_amd64.deb', W)
+  self.assertIn('https://launchpad.net/ubuntu/+archive/primary/+files/qemu-user-static_8.2.2+ds-0ubuntu1.18_amd64.deb', W)
   self.assertIn('5bb397f66063efa349f6fd5cb3b68cd96f29edd0994e4ba5115cf0859a716bf0', W)
   # The DTB contract verifier requires fdtget; stage the digest-pinned dtc
   # and libfdt debs into host-bin (already on PATH).
