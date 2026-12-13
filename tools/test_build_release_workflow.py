@@ -527,6 +527,26 @@ class Tests(unittest.TestCase):
   self.assertIn('elif [[ "$GITHUB_REF" == refs/heads/release/* ]]; then', selection)
   self.assertIn('component_ref="$GITHUB_REF_NAME"', selection)
 
+ def test_wake_pr_pairs_only_trusted_015_siblings(self):
+  import subprocess, textwrap
+  start = W.index('          component_ref=main')
+  script = textwrap.dedent(W[start:W.index('          for ref_spec in', start)])
+  script += 'printf "%s %s %s" "$platform_ref" "$linux_ref" "$ui_ref"\n'
+  repo, branch = 'aslater3/LibreEcho', 'feature/executorch-wake-engine'
+  for owner, base, head, event, paired in (
+      (repo, 'release/0.15.0', branch, 'pull_request', True),
+      ('fork/LibreEcho', 'release/0.15.0', branch, 'pull_request', False),
+      (repo, 'release/0.14.8', branch, 'pull_request', False),
+      (repo, 'release/0.15.0', branch+'-other', 'pull_request', False),
+      (repo, 'release/0.15.0', branch, 'workflow_dispatch', False)):
+   with self.subTest(owner=owner, base=base, head=head, event=event):
+    env = dict(GITHUB_REPOSITORY=repo, PR_HEAD_REPOSITORY=owner,
+               GITHUB_BASE_REF=base, GITHUB_HEAD_REF=head, GITHUB_EVENT_NAME=event,
+               GITHUB_REF='refs/heads/'+base, GITHUB_REF_NAME=base)
+    refs = subprocess.check_output(['bash','-eu','-c',script], env=env, text=True)
+    sibling = head if paired else base
+    self.assertEqual(refs, f'{sibling} {base} {sibling}')
+
  def test_feature_pr_uses_immutable_sibling_component_heads(self):
   self.assertIn('candidate_stem="${GITHUB_HEAD_REF%-product}"', W)
   self.assertIn('platform_ref="${candidate_stem}-platform"', W)

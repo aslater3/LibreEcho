@@ -244,6 +244,13 @@ jobs:
               # release branch.
               linux_ref="$GITHUB_HEAD_REF"
             elif [[ "$PR_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" &&
+                    "$GITHUB_BASE_REF" == release/0.15.0 &&
+                    "$GITHUB_HEAD_REF" == feature/executorch-wake-engine ]]; then
+              # The new model pins need the matching builder and engine. After
+              # integration, release pushes and dispatches use release refs.
+              platform_ref="$GITHUB_HEAD_REF"
+              ui_ref="$GITHUB_HEAD_REF"
+            elif [[ "$PR_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" &&
                     "$GITHUB_HEAD_REF" == feature/*-product ]]; then
               candidate_stem="${GITHUB_HEAD_REF%-product}"
               platform_ref="${candidate_stem}-platform"
