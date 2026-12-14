@@ -352,6 +352,9 @@ jobs:
           set -euo pipefail
           PYTHONDONTWRITEBYTECODE=1 python -B -m unittest -v \
             build.tests.test_component_cache \
+            build.tests.test_wakeword_inputs \
+            build.tests.test_dual_wake_stage \
+            tools.test_v3_generation_setup \
             build.tests.test_prepare_dev_release \
             build.tests.test_fetch_ota_base \
             build.tests.test_release_completeness \
@@ -1425,6 +1428,11 @@ jobs:
           LIBREECHO_TTS_TOKENS: ${{ runner.temp }}/public-deps/tts-tokens.txt
           LIBREECHO_STT_MODEL_ROOT: ${{ runner.temp }}/public-deps
           LIBREECHO_WAKE_ET_SOURCE: ${{ runner.temp }}/public-deps/executorch-source
+          LIBREECHO_WAKE_TFLM_SOURCE: ${{ runner.temp }}/public-deps/tflite-micro-source
+          LIBREECHO_WAKE_TFLM_FLATBUFFERS_SOURCE: ${{ runner.temp }}/public-deps/flatbuffers-source
+          LIBREECHO_WAKE_TFLM_KISSFFT_SOURCE: ${{ runner.temp }}/public-deps/kissfft-source
+          LIBREECHO_WAKE_TFLM_PRINTF_SOURCE: ${{ runner.temp }}/public-deps/eyalroz-printf-source
+          LIBREECHO_WAKE_MWW_MODELS: ${{ runner.temp }}/public-deps/micro-wake-word-models-source/models/v2
           LIBREECHO_ORT_BUILD: ${{ runner.temp }}/public-deps/neural/onnxruntime-build
           LIBREECHO_ORT_PREFIX: ${{ runner.temp }}/public-deps/neural/onnxruntime-prefix
           LIBREECHO_SHERPA_SOURCE: ${{ runner.temp }}/public-deps/sherpa-onnx-source

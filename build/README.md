@@ -35,8 +35,28 @@ builds static ARM32 ONNX Runtime and Sherpa libraries, retains the FlatBuffers
 Python generator tree, builds RE2 and SpeexDSP, and writes only the generated
 roots under the job-local `public-deps/neural/` directory. The mature builder
 receives those roots explicitly; it never discovers or imports a private neural
-cache. The reduced wakeword ONNX Runtime build remains a separate run-local
-step performed by the mature builder from the same pinned ONNX Runtime source.
+cache. Wakeword builds both engines into one daemon: microWakeWord (TFLite Micro)
+is the local draft default for new setups; ExecuTorch (openWakeWord) remains
+selectable and is the fallback for legacy answers without an engine. This is
+not release-default approval or hardware acceptance. The existing
+`wake-et` dependency and `wake-runtime` daemon caches remain, with an additional
+`wake-tflm` cache for the runtime, frontend archives, headers and model bundle.
+The daemon cache identity includes both dependency keys. TFLM, FlatBuffers,
+KissFFT, printf and all five upstream v2 model files retain the #401 pins;
+ExecuTorch programs and openWakeWord model pins are unchanged. Both selectable
+engines expose Alexa and use the configured sensitivity. Release scopes and
+noncommercial model restrictions are unchanged.
+
+The Platform `build_runtime.sh` keeps its six positional arguments and receives
+`LIBREECHO_WAKE_MWW_PREFIX`, `WAKE_TFLM_INCLUDE`, `WAKE_TFLM_LIB` and
+`WAKE_TFLM_FRONTEND_LIB` alongside `LIBREECHO_WAKE_PTE_DIR`. It must link both
+engines into the returned daemon (including its relink closure). The Platform
+`package_feature.sh` keeps its six positional arguments and receives
+`LIBREECHO_WAKE_MWW_PREFIX` and `LIBREECHO_MWW_MODELS`, pointing to the #401 layout
+`<word>/<word>.tflite` and `<word>/<word>.json`. It must package that model bundle
+alongside the existing ExecuTorch/openWakeWord assets. Standalone #401 UI build
+variables/targets remain compatible; Product does not replace ExecuTorch with
+the standalone microWakeWord daemon.
 
 ## Issuing a stable release
 

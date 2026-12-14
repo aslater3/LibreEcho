@@ -4612,8 +4612,10 @@ echo "GENERATION_OK:$TX"
 PROVISION_SCHEMA = "libreecho-provision/1"
 PROVISION_PATH = "/data/libreecho/config/provision.json"
 PROVISION_MAX_BYTES = 4096
+PROVISION_WAKE_ENGINES = ("executorch", "microwakeword")
 PROVISION_WAKE_WORDS = ("Alexa",)
 PROVISION_DEFAULTS = {"hostname": "libreecho", "volume": 64, "wake_word": "Alexa", "wake_sensitivity": 68,
+                      "wake_engine": "microwakeword",
                       "security": "wpa2", "local_only": True, "telemetry": False}
 _USERNAME = re.compile(r"[A-Za-z0-9._-]+")
 _HOSTNAME = re.compile(r"[A-Za-z0-9-]+")
@@ -4654,6 +4656,8 @@ def validate_provision(form: dict[str, Any]) -> list[tuple[str, str]]:
         value = form.get(key)
         if type(value) is not int or not 0 <= value <= 100:
             errors.append((key, f"{label} must be a whole number from 0 to 100."))
+    if form.get("wake_engine", "executorch") not in PROVISION_WAKE_ENGINES:
+        errors.append(("wake_engine", "Choose executorch (openWakeWord) or microwakeword (TFLite Micro, default)."))
     if form.get("wake_word") not in PROVISION_WAKE_WORDS:
         errors.append(("wake_word", f"Choose a wake word this build ships ({', '.join(PROVISION_WAKE_WORDS)})."))
     for key in ("local_only", "telemetry"):
@@ -4687,6 +4691,7 @@ def build_provision_document(form: dict[str, Any], release: str, target: str, *,
                             "password": "" if form["security"] == "open" else form["wifi_password"]}
     document["settings"] = {
         "hostname": form["hostname"], "volume": form["volume"], "wake_word": form["wake_word"],
+        "wake_engine": form.get("wake_engine", "executorch"),  # legacy answer files
         "wake_sensitivity": form["wake_sensitivity"], "privacy_local_only": form["local_only"],
         "privacy_telemetry": form["telemetry"],
     }
@@ -4749,6 +4754,8 @@ def collect_setup_answers(ask=input, ask_secret=None, out=print) -> dict[str, An
                 form["wifi_password"] = ask_secret("Wi-Fi passphrase (8-63 characters): ")
         form["hostname"] = text("Device hostname", form.get("hostname") or PROVISION_DEFAULTS["hostname"])
         form["volume"] = number("Speaker volume 0-100", PROVISION_DEFAULTS["volume"])
+        form["wake_engine"] = text("Wake engine: executorch (openWakeWord), microwakeword (TFLite Micro, default)",
+                                   form.get("wake_engine", PROVISION_DEFAULTS["wake_engine"]))
         form["wake_word"] = text(f"Wake word ({', '.join(PROVISION_WAKE_WORDS)})", PROVISION_DEFAULTS["wake_word"])
         form["wake_sensitivity"] = number("Wake sensitivity 0-100", PROVISION_DEFAULTS["wake_sensitivity"])
         form["local_only"] = yes("Keep all processing local-only?", PROVISION_DEFAULTS["local_only"])
@@ -4757,7 +4764,7 @@ def collect_setup_answers(ask=input, ask_secret=None, out=print) -> dict[str, An
         if not errors:
             wifi = f"{form['ssid']} ({form['security']})" if form["ssid"] else "not configured (set up on the device later)"
             out(f"Setup: admin={form['username']} wifi={wifi} hostname={form['hostname']} volume={form['volume']} "
-                f"wake={form['wake_word']}@{form['wake_sensitivity']} local_only={form['local_only']} "
+                f"wake={form['wake_word']}@{form['wake_sensitivity']} engine={form['wake_engine']} local_only={form['local_only']} "
                 f"telemetry={form['telemetry']}")
             if yes("Use these settings?", True):
                 return form
