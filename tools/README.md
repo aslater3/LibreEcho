@@ -105,7 +105,11 @@ With `--execute-hardware` on an interactive terminal the installer asks whether
 to configure the device here or on the web setup page (`--cli-setup` /
 `--web-setup` skip the question). The terminal flow asks the same questions as
 the web installer (admin account, optional Wi-Fi, hostname, volume, wake word
-and sensitivity, local-only processing, telemetry), applies the same validation,
+and sensitivity, local-only processing, telemetry), plus the wake engine choice:
+`executorch` (openWakeWord) or `microwakeword` (new setup default, TFLite
+Micro). Both use `Alexa` and the selected sensitivity. Missing `wake_engine`
+in legacy answers resolves to `executorch`; unknown explicit values are rejected.
+The terminal flow applies the same validation,
 and writes the same `libreecho-provision/1` document, bound to the exact release
 and target, to `/data/libreecho/config/provision.json` (0600, atomic). Only the
 salted `users_line` hash of the admin password leaves the host; passwords are

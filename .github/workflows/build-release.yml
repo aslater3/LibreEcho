@@ -245,6 +245,13 @@ jobs:
               # release branch.
               linux_ref="$GITHUB_HEAD_REF"
             elif [[ "$PR_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" &&
+                    "$GITHUB_BASE_REF" == release/0.15.0 &&
+                    "$GITHUB_HEAD_REF" == feature/executorch-wake-engine ]]; then
+              # The new model pins need the matching builder and engine. After
+              # integration, release pushes and dispatches use release refs.
+              platform_ref="$GITHUB_HEAD_REF"
+              ui_ref="$GITHUB_HEAD_REF"
+            elif [[ "$PR_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" &&
                     "$GITHUB_HEAD_REF" == feature/*-product ]]; then
               candidate_stem="${GITHUB_HEAD_REF%-product}"
               platform_ref="${candidate_stem}-platform"
@@ -345,6 +352,9 @@ jobs:
           set -euo pipefail
           PYTHONDONTWRITEBYTECODE=1 python -B -m unittest -v \
             build.tests.test_component_cache \
+            build.tests.test_wakeword_inputs \
+            build.tests.test_dual_wake_stage \
+            tools.test_v3_generation_setup \
             build.tests.test_prepare_dev_release \
             build.tests.test_fetch_ota_base \
             build.tests.test_release_completeness \
@@ -1417,10 +1427,14 @@ jobs:
           LIBREECHO_TTS_FEMALE_MODEL: ${{ runner.temp }}/public-deps/southern-female.derived.onnx
           LIBREECHO_TTS_TOKENS: ${{ runner.temp }}/public-deps/tts-tokens.txt
           LIBREECHO_STT_MODEL_ROOT: ${{ runner.temp }}/public-deps
-          LIBREECHO_WAKE_ORT_SOURCE: ${{ runner.temp }}/public-deps/onnxruntime-source
+          LIBREECHO_WAKE_ET_SOURCE: ${{ runner.temp }}/public-deps/executorch-source
+          LIBREECHO_WAKE_TFLM_SOURCE: ${{ runner.temp }}/public-deps/tflite-micro-source
+          LIBREECHO_WAKE_TFLM_FLATBUFFERS_SOURCE: ${{ runner.temp }}/public-deps/flatbuffers-source
+          LIBREECHO_WAKE_TFLM_KISSFFT_SOURCE: ${{ runner.temp }}/public-deps/kissfft-source
+          LIBREECHO_WAKE_TFLM_PRINTF_SOURCE: ${{ runner.temp }}/public-deps/eyalroz-printf-source
+          LIBREECHO_WAKE_MWW_MODELS: ${{ runner.temp }}/public-deps/micro-wake-word-models-source/models/v2
           LIBREECHO_ORT_BUILD: ${{ runner.temp }}/public-deps/neural/onnxruntime-build
           LIBREECHO_ORT_PREFIX: ${{ runner.temp }}/public-deps/neural/onnxruntime-prefix
-          LIBREECHO_WAKE_FLATBUFFERS_PYTHON: ${{ runner.temp }}/public-deps/neural/flatbuffers-python
           LIBREECHO_SHERPA_SOURCE: ${{ runner.temp }}/public-deps/sherpa-onnx-source
           LIBREECHO_SHERPA_PREFIX: ${{ runner.temp }}/public-deps/neural/sherpa-onnx-prefix
           LIBREECHO_ESPEAK_SOURCE: ${{ runner.temp }}/public-deps/espeak-ng-source

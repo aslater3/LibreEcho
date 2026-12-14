@@ -130,6 +130,20 @@ by that license. Recipients must preserve attribution, use the models
 noncommercially, indicate modifications, and ShareAlike any adaptations. The
 full legal text and exact model hashes are embedded.
 
+The wake daemon runs the models on ExecuTorch with the XNNPACK delegate
+(ExecuTorch and XNNPACK BSD-3-Clause; pthreadpool and cpuinfo BSD-2-Clause;
+FP16 and FXdiv MIT; FlatCC runtime Apache-2.0), statically linked and built from
+digest-pinned source archives. The melspectrogram and embedding models are also
+embedded in the daemon converted, without other change, to ExecuTorch programs
+by `tools/wakeword/export_executorch.py`; the original ONNX files ship beside it.
+
+The dual-engine payload additionally includes the experimental microWakeWord
+runtime (TensorFlow Lite Micro and FlatBuffers, Apache-2.0; KissFFT,
+BSD-3-Clause; eyalroz printf, MIT) and the ESPHome micro-wake-word-models
+collection (Apache-2.0). The exact source commits, archive and model digests are
+recorded in `build/inputs/public-inputs.json`. These additions do not remove the
+openWakeWord models or their noncommercial restrictions, or change release scope.
+
 “Alexa” is a trademark of Amazon.com, Inc. The compatibility identifier does
 not imply Amazon sponsorship or endorsement.
 

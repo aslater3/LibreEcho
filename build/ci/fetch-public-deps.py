@@ -161,6 +161,27 @@ def _submodules(record: dict) -> list:
     return subs
 
 
+def _validate_model_pins(record: dict) -> None:
+    """Check a source-git record's per-file model digests.
+
+    A Git commit pins the source tree; per-file digests additionally authenticate
+    each shipped model and its JSON metadata after checkout or archive staging.
+    """
+    models = record.get("models")
+    if models is None:
+        return
+    if record.get("kind") != "source-git" or not isinstance(models, list) or not models:
+        raise ValueError(f"model pins are invalid: {record.get('name')}")
+    seen: set = set()
+    for pin in models:
+        if not isinstance(pin, dict):
+            raise ValueError(f"model pin is malformed: {record.get('name')}")
+        path = pin.get("path")
+        validate_submodule_path(record["name"], path, seen)
+        if not SHA.fullmatch(str(pin.get("sha256", ""))):
+            raise ValueError(f"model pin has no digest: {record['name']}: {path}")
+
+
 def load(path: Path) -> dict:
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("schema") != SCHEMA or not isinstance(data.get("inputs"), list):
@@ -188,6 +209,7 @@ def load(path: Path) -> dict:
                 raise ValueError(f"source-git input is not pinned: {item['name']}")
             if item["redistribution"] != "source-git-pinned":
                 raise ValueError(f"source-git input has invalid redistribution: {item['name']}")
+            _validate_model_pins(item)
         if item["name"].startswith(SENDSPIN_PREFIX):
             # Sendspin is staged from immutable, hash-verified archives, not from
             # moving git refs: every sendspin source (and each of its transitive
@@ -551,6 +573,8 @@ NAMES = {
     "wakeword-alexa": "alexa_v0.1.onnx",
     "wakeword-embedding": "embedding_model.onnx",
     "wakeword-melspectrogram": "melspectrogram.onnx",
+    "wakeword-executorch-melspectrogram": "wakeword-executorch/melspectrogram.pte",
+    "wakeword-executorch-embedding": "wakeword-executorch/embedding.pte",
     "libsodium": "libsodium-1.0.18.tar.gz",
     "speexdsp": "speexdsp-SpeexDSP-1.2.1.tar.gz",
     "tinyalsa": "tinyalsa-e43025bbf702eb7dd8edd48c1eb50530c60f1de8.tar.gz",
@@ -1291,6 +1315,18 @@ def clone_pinned_source(record: dict, checkout: Path) -> None:
                      + "; ".join(failures))
 
 
+def verify_model_pins(record: dict, checkout: Path) -> None:
+    """Authenticate all declared model files after source staging."""
+    for pin in record.get("models") or []:
+        path = pin["path"]
+        _assert_no_symlink_ancestors(checkout, path)
+        model_path = checkout / path
+        _ensure_within(checkout, model_path)
+        if not model_path.is_file() or sha256_file(model_path) != pin["sha256"]:
+            raise ValueError(
+                f"model digest mismatch: {record['name']}: {path}")
+
+
 def stage(
     inventory: dict,
     output: Path,
@@ -1347,9 +1383,11 @@ def stage(
                         archive_dir=archive_dir, commit=sub["commit"],
                     )
                     stage_archive_tree(sub_archive, sub_destination)
+                verify_model_pins(record, destination)
                 continue
             checkout = output / record["name"]
             clone_pinned_source(record, checkout)
+            verify_model_pins(record, checkout)
             continue
         if record["kind"] == "source-archive-tree":
             archive_path = output / (record["name"] + ".archive")
@@ -1414,10 +1452,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--targets",
                         help="comma-separated build targets; stage only inputs tagged for "
                              "one of them, plus untagged inputs")
+    parser.add_argument("--verify-wake-models", type=Path,
+                        help="verify a flat microWakeWord v2 model directory without fetching")
     args = parser.parse_args(argv)
     if args.feature and args.targets:
         parser.error("--targets cannot be combined with --feature")
     data = load(args.inventory)
+    if args.verify_wake_models is not None:
+        if args.output or args.feature or args.targets:
+            parser.error("--verify-wake-models cannot be combined with staging options")
+        record = next(x for x in data["inputs"]
+                      if x["name"] == "micro-wake-word-models-source")
+        # The builder accepts a flat models/v2 directory, including explicit
+        # local overrides. Authenticate metadata as well as TFLite bytes before
+        # any dependency cache hit can bypass source staging.
+        flat = dict(record, models=[dict(pin, path=Path(pin["path"]).name)
+                                    for pin in record["models"]])
+        verify_model_pins(flat, args.verify_wake_models)
+        print(f"wake_models=PASS count={len(flat['models'])}")
+        return 0
     if args.targets:
         requested = [name for name in args.targets.split(",") if name]
         if not requested:

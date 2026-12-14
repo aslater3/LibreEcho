@@ -156,14 +156,22 @@ TTS_NORTHERN_MALE_MODEL="${LIBREECHO_TTS_NORTHERN_MALE_MODEL:-}"
 TTS_FEMALE_MODEL="${LIBREECHO_TTS_FEMALE_MODEL:-}"
 TTS_TOKENS="${LIBREECHO_TTS_TOKENS:-}"
 TTS_ESPEAK_DATA="${LIBREECHO_TTS_ESPEAK_DATA:-}"
-WAKE_ORT_SOURCE="${LIBREECHO_WAKE_ORT_SOURCE:-}"
-WAKE_FLATBUFFERS_PYTHON=
-WAKE_ORT_BUILD="${LIBREECHO_WAKE_ORT_BUILD:-$GENERATED_ROOT/onnxruntime-wake-reduced}"
+WAKE_ET_SOURCE="${LIBREECHO_WAKE_ET_SOURCE:-}"
+WAKE_ET_PREFIX=
 WAKE_SPEEX_PREFIX="${LIBREECHO_WAKE_SPEEX_PREFIX:-$GENERATED_ROOT/speexdsp-arm32}"
 WAKE_SPEEX_ARCHIVE="$INPUTS/speexdsp-SpeexDSP-1.2.1.tar.gz"
 WAKE_MEL_MODEL="$INPUTS/melspectrogram.onnx"
 WAKE_EMBEDDING_MODEL="$INPUTS/embedding_model.onnx"
 WAKE_CLASSIFIER_MODEL="$INPUTS/alexa_v0.1.onnx"
+# ExecuTorch feature programs exported from the two ONNX feature models above by
+# tools/wakeword/export_executorch.py; reviewed and vendored by digest.
+WAKE_PTE_DIR="$INPUTS/wakeword-executorch"
+WAKE_TFLM_SOURCE="${LIBREECHO_WAKE_TFLM_SOURCE:-$INPUTS/tflite-micro-source}"
+WAKE_TFLM_FLATBUFFERS_SOURCE="${LIBREECHO_WAKE_TFLM_FLATBUFFERS_SOURCE:-$INPUTS/flatbuffers-source}"
+WAKE_TFLM_KISSFFT_SOURCE="${LIBREECHO_WAKE_TFLM_KISSFFT_SOURCE:-$INPUTS/kissfft-source}"
+WAKE_TFLM_PRINTF_SOURCE="${LIBREECHO_WAKE_TFLM_PRINTF_SOURCE:-$INPUTS/eyalroz-printf-source}"
+WAKE_TFLM_MODELS_ROOT="${LIBREECHO_WAKE_MWW_MODELS:-$INPUTS/micro-wake-word-models-source/models/v2}"
+WAKE_TFLM_PREFIX=
 STT_MODEL_ROOT="${LIBREECHO_STT_MODEL_ROOT:-}"
 STT_ENCODER="$STT_MODEL_ROOT/encoder-epoch-99-avg-1.int8.onnx"
 STT_DECODER="$STT_MODEL_ROOT/decoder-epoch-99-avg-1.int8.onnx"
@@ -641,16 +649,42 @@ if [[ "$FEATURES_ENABLED" == 1 ]]; then
   }
   if [[ "$WAKEWORD_ENABLED" == 1 ]]; then
     for wake_input in "$WAKE_SPEEX_ARCHIVE" "$WAKE_MEL_MODEL" \
-        "$WAKE_EMBEDDING_MODEL" "$WAKE_CLASSIFIER_MODEL"; do
+        "$WAKE_EMBEDDING_MODEL" "$WAKE_CLASSIFIER_MODEL" \
+        "$WAKE_PTE_DIR/melspectrogram.pte" "$WAKE_PTE_DIR/embedding.pte"; do
       [[ -f "$wake_input" && ! -L "$wake_input" ]] || {
         echo "ERROR: missing reviewed wakeword input: $wake_input" >&2
         exit 1
       }
     done
-    [[ -d "$WAKE_ORT_SOURCE/.git" ]] || {
-      echo "ERROR: missing pinned ONNX Runtime source: $WAKE_ORT_SOURCE" >&2
+    [[ -f "$WAKE_ET_SOURCE/version.txt" && ! -L "$WAKE_ET_SOURCE" ]] || {
+      echo "ERROR: missing pinned ExecuTorch source: $WAKE_ET_SOURCE" >&2
       exit 1
     }
+    for wake_tflm_dir in "$WAKE_TFLM_SOURCE" "$WAKE_TFLM_FLATBUFFERS_SOURCE" \
+        "$WAKE_TFLM_KISSFFT_SOURCE" "$WAKE_TFLM_PRINTF_SOURCE" \
+        "$WAKE_TFLM_MODELS_ROOT"; do
+      [[ -d "$wake_tflm_dir" && ! -L "$wake_tflm_dir" ]] || {
+        echo "ERROR: missing pinned microWakeWord input directory: $wake_tflm_dir" >&2
+        exit 1
+      }
+    done
+    [[ -d "$WAKE_TFLM_SOURCE/.git" ]] || {
+      echo "ERROR: missing pinned TensorFlow Lite Micro source: $WAKE_TFLM_SOURCE" >&2
+      exit 1
+    }
+    python3 "$PIPELINE/ci/fetch-public-deps.py" \
+      "$PIPELINE/inputs/public-inputs.json" \
+      --verify-wake-models "$WAKE_TFLM_MODELS_ROOT"
+    for wake_model in alexa okay_nabu hey_jarvis hey_mycroft vad; do
+      for wake_model_file in \
+          "$WAKE_TFLM_MODELS_ROOT/$wake_model.tflite" \
+          "$WAKE_TFLM_MODELS_ROOT/$wake_model.json"; do
+        [[ -f "$wake_model_file" && ! -L "$wake_model_file" ]] || {
+          echo "ERROR: missing microWakeWord model input: $wake_model_file" >&2
+          exit 1
+        }
+      done
+    done
   fi
   for stt_input in "$STT_ENCODER" "$STT_DECODER" "$STT_JOINER" \
       "$STT_TOKENS" "$STT_MODEL_LICENSE"; do
@@ -844,12 +878,8 @@ if [[ "$FEATURES_ENABLED" == 1 ]]; then
     host-tools/source/libplist_2.3.0-1~exp2build2.dsc
   )
   if [[ "$WAKEWORD_ENABLED" == 1 ]]; then
-    WAKE_FLATBUFFERS_PYTHON="${LIBREECHO_WAKE_FLATBUFFERS_PYTHON:?ERROR: set LIBREECHO_WAKE_FLATBUFFERS_PYTHON explicitly}"
-    [[ -d "$WAKE_FLATBUFFERS_PYTHON" && ! -L "$WAKE_FLATBUFFERS_PYTHON" ]] || {
-      echo "ERROR: explicit wakeword dependency is missing or a symlink: $WAKE_FLATBUFFERS_PYTHON" >&2
-      exit 1
-    }
-    pinned_inputs+=(speexdsp-SpeexDSP-1.2.1.tar.gz melspectrogram.onnx embedding_model.onnx alexa_v0.1.onnx)
+    pinned_inputs+=(speexdsp-SpeexDSP-1.2.1.tar.gz melspectrogram.onnx embedding_model.onnx alexa_v0.1.onnx
+      wakeword-executorch/melspectrogram.pte wakeword-executorch/embedding.pte)
   fi
 fi
 if [[ "$KERNEL_ARCH" == arm64 ]]; then
@@ -1718,37 +1748,108 @@ TTS_DAEMON="$UI_SOURCE/build/libreecho-ttsd-sherpa"
 }
 
 if [[ "$WAKEWORD_ENABLED" == 1 ]]; then
-  echo "=== restoring or building reduced ARM32 wakeword dependencies ==="
+  echo "=== restoring or building microWakeWord TFLite Micro runtime ==="
+  WAKE_TFLM_BUILDER="$TOOLS_DIR/wakeword/build_micro_wake_word.sh"
+  [[ -x "$WAKE_TFLM_BUILDER" ]] || {
+    echo "ERROR: microWakeWord runtime builder is missing: $WAKE_TFLM_BUILDER" >&2
+    exit 1
+  }
+  wake_tflm_commit="$(git -C "$WAKE_TFLM_SOURCE" rev-parse HEAD)"
+  # The pinned commit misses a local TFLM override, and the models themselves
+  # are inputs to the packaged payload; both must move the cache identity.
+  wake_tflm_state="$(source_state_sha256 "$WAKE_TFLM_SOURCE")"
+  wake_tflm_cache_key="$(component_cache_key wake-tflm \
+    --value "contract=micro-wake-word-tflm-v2" \
+    --value "tflm_commit=$wake_tflm_commit" \
+    --value "tflm_state=$wake_tflm_state" \
+    --value "jobs=$JOBS" --value "ui_toolchain=$UI_TOOLCHAIN_KEY" \
+    --tree "platform-wakeword=$TOOLS_DIR/wakeword" \
+    --tree "tflite-micro-source=$WAKE_TFLM_SOURCE" \
+    --tree "micro-wake-word-models=$WAKE_TFLM_MODELS_ROOT" \
+    --tree "flatbuffers-source=$WAKE_TFLM_FLATBUFFERS_SOURCE" \
+    --tree "kissfft-source=$WAKE_TFLM_KISSFFT_SOURCE" \
+    --tree "eyalroz-printf-source=$WAKE_TFLM_PRINTF_SOURCE" \
+    --file "host-make=$(command -v make)" \
+    --file "host-python=$(command -v python3)" \
+    --file "host-patch=$(command -v patch)")"
+  WAKE_TFLM_STAGE="$RUN/wake-tflm-stage"
+  rm -rf "$WAKE_TFLM_STAGE" "$RUN/components/wake-tflm"
+  wake_tflm_status=rebuilt
+  if component_cache_restore wake-tflm "$wake_tflm_cache_key" "$WAKE_TFLM_STAGE"; then
+    wake_tflm_status=hit
+    printf 'component_cache_hit=wake-tflm\n' >"$RUN/wake-tflm-build.log"
+  else
+    mkdir -p "$WAKE_TFLM_STAGE/models"
+    "$WAKE_TFLM_BUILDER" \
+      --tflm-source "$WAKE_TFLM_SOURCE" --tflm-commit "$wake_tflm_commit" \
+      --flatbuffers-source "$WAKE_TFLM_FLATBUFFERS_SOURCE" \
+      --kissfft-source "$WAKE_TFLM_KISSFFT_SOURCE" \
+      --eyalroz-printf-source "$WAKE_TFLM_PRINTF_SOURCE" \
+      --output "$WAKE_TFLM_STAGE/prefix" \
+      --toolchain "$UI_CROSS" --jobs "$JOBS" | tee "$RUN/wake-tflm-build.log"
+    [[ -f "$WAKE_TFLM_STAGE/prefix/lib/libtflm-micro.a" && \
+       -f "$WAKE_TFLM_STAGE/prefix/lib/libmicrowakeword-frontend.a" ]] || {
+      echo "ERROR: microWakeWord runtime build did not produce both archives" >&2
+      exit 1
+    }
+    for wake_model in alexa okay_nabu hey_jarvis hey_mycroft vad; do
+      install -D -m 0644 "$WAKE_TFLM_MODELS_ROOT/$wake_model.tflite" \
+        "$WAKE_TFLM_STAGE/models/$wake_model/$wake_model.tflite"
+      install -D -m 0644 "$WAKE_TFLM_MODELS_ROOT/$wake_model.json" \
+        "$WAKE_TFLM_STAGE/models/$wake_model/$wake_model.json"
+    done
+    component_cache_store wake-tflm "$wake_tflm_cache_key" "$WAKE_TFLM_STAGE"
+  fi
+  component_materialize wake-tflm "$wake_tflm_cache_key" "$wake_tflm_status" \
+    "$WAKE_TFLM_STAGE" "$RUN/components/wake-tflm"
+  rm -rf "$WAKE_TFLM_STAGE"
+  WAKE_TFLM_PREFIX="$RUN/components/wake-tflm/prefix"
+  export WAKE_TFLM_PREFIX
+  export WAKE_TFLM_INCLUDE="$WAKE_TFLM_PREFIX/include"
+  export WAKE_TFLM_LIB="$WAKE_TFLM_PREFIX/lib/libtflm-micro.a"
+  export WAKE_TFLM_FRONTEND_LIB="$WAKE_TFLM_PREFIX/lib/libmicrowakeword-frontend.a"
+  export WAKE_MWW_MODELS="$RUN/components/wake-tflm/models"
+  [[ -f "$WAKE_TFLM_LIB" && -f "$WAKE_TFLM_FRONTEND_LIB" && \
+     -d "$WAKE_MWW_MODELS" ]] || {
+    echo "ERROR: materialized microWakeWord runtime is incomplete" >&2
+    exit 1
+  }
+  for wake_model in alexa okay_nabu hey_jarvis hey_mycroft vad; do
+    for wake_suffix in tflite json; do
+      wake_file="$WAKE_MWW_MODELS/$wake_model/$wake_model.$wake_suffix"
+      [[ -f "$wake_file" && ! -L "$wake_file" ]] || {
+        echo "ERROR: materialized microWakeWord model is incomplete: $wake_file" >&2
+        exit 1
+      }
+    done
+  done
+
+  echo "=== restoring or building ARM32 dual-engine wakeword dependencies ==="
   WAKE_RUNTIME_BUILDER="$TOOLS_DIR/wakeword/build_runtime.sh"
   [[ -x "$WAKE_RUNTIME_BUILDER" ]] || {
     echo "ERROR: wakeword runtime builder is missing: $WAKE_RUNTIME_BUILDER" >&2
     exit 1
   }
-  wake_ort_head="$(git -C "$WAKE_ORT_SOURCE" rev-parse HEAD)"
-  wake_ort_diff="$(source_state_sha256 "$WAKE_ORT_SOURCE")"
-  wake_ort_cache_key="$(component_cache_key wake-ort \
-    --value "contract=reduced-static-archives-v7-pinned-ort-closure" \
+  # The staged ExecuTorch tree has no .git (archive-staged, digest-pinned with
+  # each submodule in the public inputs), so its whole content is the key.
+  wake_et_cache_key="$(component_cache_key wake-et \
+    --value "contract=executorch-xnnpack-static-install-v1" \
     --value "jobs=$JOBS" --value "ui_toolchain=$UI_TOOLCHAIN_KEY" \
-    --value "ort_head=$wake_ort_head" --value "ort_diff=$wake_ort_diff" \
+    --tree "executorch-source=$WAKE_ET_SOURCE" \
     --tree "platform-wakeword=$TOOLS_DIR/wakeword" \
-    --tree "flatbuffers-python=$WAKE_FLATBUFFERS_PYTHON" \
-    --file "operators-config=$TOOLS_DIR/wakeword/required_operators.config" \
-    --file "mel-model=$WAKE_MEL_MODEL" --file "embedding-model=$WAKE_EMBEDDING_MODEL" \
-    --file "classifier-model=$WAKE_CLASSIFIER_MODEL" \
     --file "host-cmake=$(command -v cmake)" --file "host-make=$(command -v make)" \
-    --file "host-python=$(command -v python3)" --file "host-autoconf=$(command -v autoconf)" \
-    --file "host-automake=$(command -v automake)" \
-    --file "host-libtoolize=$(command -v libtoolize)" \
+    --file "host-python=$(command -v python3)" \
     --file "host-flock=$(command -v flock)")"
   wake_runtime_cache_key="$(component_cache_key wake-runtime \
-    --value "contract=daemon-relink-speex-v2" --value "wake_ort=$wake_ort_cache_key" \
+    --value "contract=daemon-relink-speex-dual-wake-v1" --value "wake_et=$wake_et_cache_key" \
+    --value "wake_tflm=$wake_tflm_cache_key" \
     --value "jobs=$JOBS" --value "ui_toolchain=$UI_TOOLCHAIN_KEY" \
     --value "ui_head=$ui_commit" --value "ui_diff=$ui_diff_sha" \
     --tree "platform-wakeword=$TOOLS_DIR/wakeword" \
-    --tree "flatbuffers-python=$WAKE_FLATBUFFERS_PYTHON" \
-    --file "speex-source=$WAKE_SPEEX_ARCHIVE" --file "re2-archive=$ORT_PREFIX/lib/libre2.a" \
+    --file "speex-source=$WAKE_SPEEX_ARCHIVE" \
     --file "ui-makefile=$UI_SOURCE/Makefile" \
-    --file "operators-config=$TOOLS_DIR/wakeword/required_operators.config" \
+    --file "mel-program=$WAKE_PTE_DIR/melspectrogram.pte" \
+    --file "embedding-program=$WAKE_PTE_DIR/embedding.pte" \
     --file "mel-model=$WAKE_MEL_MODEL" --file "embedding-model=$WAKE_EMBEDDING_MODEL" \
     --file "classifier-model=$WAKE_CLASSIFIER_MODEL" \
     --file "host-cmake=$(command -v cmake)" --file "host-make=$(command -v make)" \
@@ -1757,21 +1858,21 @@ if [[ "$WAKEWORD_ENABLED" == 1 ]]; then
     --file "host-libtoolize=$(command -v libtoolize)" \
     --file "host-flock=$(command -v flock)")"
 
-  WAKE_ORT_WORK="$RUN/wake-ort-working"
+  WAKE_ET_WORK="$RUN/wake-et-working"
   WAKE_RUNTIME_STAGE="$RUN/wake-runtime-stage"
   WAKE_BUILD_ROOT="$RUN/wake-runtime-build"
-  rm -rf "$WAKE_ORT_WORK" "$WAKE_RUNTIME_STAGE" "$WAKE_BUILD_ROOT" \
-    "$RUN/components/wake-ort" "$RUN/components/wake-runtime"
-  wake_ort_status=rebuilt
-  wake_ort_ready=0
-  if component_cache_restore wake-ort "$wake_ort_cache_key" "$WAKE_ORT_WORK"; then
-    wake_ort_status=hit
-    wake_ort_ready=1
+  rm -rf "$WAKE_ET_WORK" "$WAKE_RUNTIME_STAGE" "$WAKE_BUILD_ROOT" \
+    "$RUN/components/wake-et" "$RUN/components/wake-runtime"
+  wake_et_status=rebuilt
+  wake_et_ready=0
+  if component_cache_restore wake-et "$wake_et_cache_key" "$WAKE_ET_WORK"; then
+    wake_et_status=hit
+    wake_et_ready=1
   fi
 
   wake_runtime_status=rebuilt
   wake_runtime_ready=0
-  if [[ "$wake_ort_ready" == 1 ]] && \
+  if [[ "$wake_et_ready" == 1 ]] && \
       component_cache_restore wake-runtime "$wake_runtime_cache_key" "$WAKE_RUNTIME_STAGE"; then
     wake_runtime_status=hit
     wake_runtime_ready=1
@@ -1780,19 +1881,24 @@ if [[ "$WAKEWORD_ENABLED" == 1 ]]; then
 
   if [[ "$wake_runtime_ready" != 1 ]]; then
     mkdir -p "$WAKE_BUILD_ROOT/wakeword"
-    if [[ "$wake_ort_ready" == 1 ]]; then
-      WAKE_ORT_BUILD="$WAKE_ORT_WORK"
-    else
-      WAKE_ORT_BUILD="$WAKE_BUILD_ROOT/onnxruntime-wake-reduced"
+    # The builder reuses an install already present at <build>/install and
+    # builds ExecuTorch only when it is missing.
+    WAKE_ET_BUILD="$WAKE_BUILD_ROOT/executorch-wake"
+    if [[ "$wake_et_ready" == 1 ]]; then
+      mkdir -p "$WAKE_ET_BUILD"
+      cp -a -- "$WAKE_ET_WORK" "$WAKE_ET_BUILD/install"
     fi
     WAKE_SPEEX_BUILD="$WAKE_BUILD_ROOT/speexdsp-arm32"
     WAKE_DAEMON_BUILD="$WAKE_BUILD_ROOT/wakeword/libreecho-waked"
     LIBREECHO_WAKE_CROSS="$UI_CROSS" JOBS="$JOBS" \
-      LIBREECHO_WAKE_FLATBUFFERS_PYTHON="$WAKE_FLATBUFFERS_PYTHON" \
-      LIBREECHO_WAKE_RE2_ARCHIVE="$ORT_PREFIX/lib/libre2.a" \
+      LIBREECHO_WAKE_PTE_DIR="$WAKE_PTE_DIR" \
+      LIBREECHO_WAKE_MWW_PREFIX="$WAKE_TFLM_PREFIX" \
+      WAKE_TFLM_INCLUDE="$WAKE_TFLM_INCLUDE" \
+      WAKE_TFLM_LIB="$WAKE_TFLM_LIB" \
+      WAKE_TFLM_FRONTEND_LIB="$WAKE_TFLM_FRONTEND_LIB" \
       LIBREECHO_WAKE_RELINK_OUTPUT="$WAKE_BUILD_ROOT/wakeword/relink" \
-      "$WAKE_RUNTIME_BUILDER" "$UI_SOURCE" "$WAKE_ORT_SOURCE" \
-      "$WAKE_ORT_BUILD" "$WAKE_SPEEX_ARCHIVE" "$WAKE_SPEEX_BUILD" \
+      "$WAKE_RUNTIME_BUILDER" "$UI_SOURCE" "$WAKE_ET_SOURCE" \
+      "$WAKE_ET_BUILD" "$WAKE_SPEEX_ARCHIVE" "$WAKE_SPEEX_BUILD" \
       "$WAKE_DAEMON_BUILD" | tee "$RUN/wakeword-daemon-build.log"
     [[ -f "$WAKE_DAEMON_BUILD" && ! -L "$WAKE_DAEMON_BUILD" ]] || {
       echo "ERROR: wakeword runtime build did not produce the daemon" >&2
@@ -1805,63 +1911,36 @@ if [[ "$WAKEWORD_ENABLED" == 1 ]]; then
     require_relink_tree "$WAKE_RUNTIME_STAGE/wakeword/relink" "wakeword"
     component_cache_store wake-runtime "$wake_runtime_cache_key" "$WAKE_RUNTIME_STAGE"
 
-    if [[ "$wake_ort_ready" != 1 ]]; then
-      mkdir -p "$WAKE_ORT_WORK"
+    if [[ "$wake_et_ready" != 1 ]]; then
+      # Cache the static install (archives and headers) the daemon links and
+      # relinks against, so a wake-et hit with a wake-runtime miss still has
+      # the complete closure.
       for archive in \
-          libonnxruntime_session.a libonnxruntime_optimizer.a \
-          libonnxruntime_providers.a libonnxruntime_graph.a \
-          libonnxruntime_framework.a libonnxruntime_common.a \
-          libonnxruntime_mlas.a libonnxruntime_util.a \
-          libonnxruntime_flatbuffers.a libonnxruntime_lora.a; do
-        [[ -f "$WAKE_ORT_BUILD/$archive" && ! -L "$WAKE_ORT_BUILD/$archive" ]] || {
-          echo "ERROR: reduced ONNX Runtime archive is missing: $archive" >&2
+          libxnnpack_backend.a libextension_module_static.a \
+          libextension_data_loader.a libextension_flat_tensor.a \
+          libextension_named_data_map.a libextension_tensor.a libexecutorch.a \
+          libexecutorch_core.a libextension_threadpool.a libXNNPACK.a \
+          libxnnpack-microkernels-prod.a libpthreadpool.a libcpuinfo.a \
+          libflatccrt.a; do
+        [[ -f "$WAKE_ET_BUILD/install/lib/$archive" && \
+           ! -L "$WAKE_ET_BUILD/install/lib/$archive" ]] || {
+          echo "ERROR: ExecuTorch archive is missing: $archive" >&2
           exit 1
         }
-        install -m 0644 "$WAKE_ORT_BUILD/$archive" "$WAKE_ORT_WORK/$archive"
       done
-      # The wakeword daemon relink also consumes the reduced ORT dependency
-      # archives (onnx, protobuf-lite, flatbuffers, and Abseil). Pinned ORT
-      # 8f0278c7 has no nsync target. Required dependencies must be
-      # part of the cached wake-ort payload; otherwise a wake-ort cache hit
-      # combined with a wake-runtime cache miss relinks against an incomplete
-      # tree.
-      for dep_archive in \
-          _deps/onnx-build/libonnx.a \
-          _deps/onnx-build/libonnx_proto.a \
-          _deps/protobuf-build/libprotobuf-lite.a \
-          _deps/flatbuffers-build/libflatbuffers.a; do
-        [[ -f "$WAKE_ORT_BUILD/$dep_archive" && \
-           ! -L "$WAKE_ORT_BUILD/$dep_archive" ]] || {
-          echo "ERROR: reduced ONNX Runtime dependency archive is missing: $dep_archive" >&2
-          exit 1
-        }
-        mkdir -p "$WAKE_ORT_WORK/$(dirname -- "$dep_archive")"
-        install -m 0644 "$WAKE_ORT_BUILD/$dep_archive" \
-          "$WAKE_ORT_WORK/$dep_archive"
-      done
-      absl_count=0
-      while IFS= read -r -d '' absl_archive; do
-        relative=${absl_archive#"$WAKE_ORT_BUILD/"}
-        mkdir -p "$WAKE_ORT_WORK/$(dirname -- "$relative")"
-        install -m 0644 "$absl_archive" "$WAKE_ORT_WORK/$relative"
-        absl_count=$((absl_count + 1))
-      done < <(find "$WAKE_ORT_BUILD/_deps/abseil_cpp-build" -type f -name '*.a' -print0 | LC_ALL=C sort -z)
-      ((absl_count > 0)) || {
-        echo "ERROR: reduced ONNX Runtime Abseil closure is missing" >&2
-        exit 1
-      }
-      component_cache_store wake-ort "$wake_ort_cache_key" "$WAKE_ORT_WORK"
-    else
-      rm -f -- "$WAKE_ORT_WORK/.onnxruntime-source" "$WAKE_ORT_WORK/provider-symbols.txt"
+      mkdir -p "$WAKE_ET_WORK"
+      cp -a -- "$WAKE_ET_BUILD/install/lib" "$WAKE_ET_BUILD/install/include" \
+        "$WAKE_ET_WORK/"
+      component_cache_store wake-et "$wake_et_cache_key" "$WAKE_ET_WORK"
     fi
   fi
 
-  component_materialize wake-ort "$wake_ort_cache_key" "$wake_ort_status" \
-    "$WAKE_ORT_WORK" "$RUN/components/wake-ort"
+  component_materialize wake-et "$wake_et_cache_key" "$wake_et_status" \
+    "$WAKE_ET_WORK" "$RUN/components/wake-et"
   component_materialize wake-runtime "$wake_runtime_cache_key" "$wake_runtime_status" \
     "$WAKE_RUNTIME_STAGE" "$RUN/components/wake-runtime"
-  rm -rf "$WAKE_ORT_WORK" "$WAKE_RUNTIME_STAGE" "$WAKE_BUILD_ROOT"
-  WAKE_ORT_BUILD="$RUN/components/wake-ort"
+  rm -rf "$WAKE_ET_WORK" "$WAKE_RUNTIME_STAGE" "$WAKE_BUILD_ROOT"
+  WAKE_ET_PREFIX="$RUN/components/wake-et"
   WAKE_SPEEX_PREFIX="$RUN/components/wake-runtime/speex-prefix"
   WAKE_DAEMON="$RUN/components/wake-runtime/wakeword/libreecho-waked"
   [[ -f "$WAKE_DAEMON" && ! -L "$WAKE_DAEMON" && \
@@ -2292,7 +2371,7 @@ echo "tts_payload_size=$tts_payload_size"
 echo "tts_feature_manifest_sha256=$tts_feature_manifest_sha"
 
 if [[ "$WAKEWORD_ENABLED" == 1 ]]; then
-  echo "=== packaging openWakeWord as an external feature payload ==="
+  echo "=== packaging dual-engine wakeword as an external feature payload ==="
 WAKE_FEATURE_PACKAGER="$TOOLS_DIR/wakeword/package_feature.sh"
 [[ -x "$WAKE_FEATURE_PACKAGER" ]] || {
   echo "ERROR: wakeword feature packager is missing: $WAKE_FEATURE_PACKAGER" >&2
@@ -2304,7 +2383,9 @@ if [[ -n "$WAKEWORD_PAYLOAD_OVERRIDE" || -n "$WAKEWORD_MANIFEST_OVERRIDE" ]]; th
   adopt_feature_payload wakeword "$WAKEWORD_PAYLOAD_OVERRIDE" "$WAKEWORD_MANIFEST_OVERRIDE" \
     "$WAKE_PAYLOAD" "$WAKE_FEATURE_MANIFEST" | tee "$RUN/wakeword-feature-build.log"
 else
-  "$WAKE_FEATURE_PACKAGER" "$WAKE_DAEMON" "$WAKE_MEL_MODEL" \
+  LIBREECHO_WAKE_MWW_PREFIX="$WAKE_TFLM_PREFIX" \
+  LIBREECHO_MWW_MODELS="$WAKE_MWW_MODELS" \
+    "$WAKE_FEATURE_PACKAGER" "$WAKE_DAEMON" "$WAKE_MEL_MODEL" \
     "$WAKE_EMBEDDING_MODEL" "$WAKE_CLASSIFIER_MODEL" \
     "$WAKE_PAYLOAD" "$WAKE_FEATURE_MANIFEST" | tee "$RUN/wakeword-feature-build.log"
 fi
@@ -2785,7 +2866,7 @@ if [[ "$FEATURES_ENABLED" == 1 && "$SOURCE_OFFERS_MODE" == 1 ]]; then
     "$SOURCE_OFFER_RELINK_ROOT/onnxruntime" \
     "$SOURCE_OFFER_RELINK_ROOT/onnxruntime-build" \
     "$SOURCE_OFFER_RELINK_ROOT/flite-root" "$SOURCE_OFFER_RELINK_ROOT/speexdsp" \
-    "$WAKE_ORT_BUILD" "$WAKE_SPEEX_PREFIX" \
+    "$WAKE_ET_PREFIX" "$WAKE_SPEEX_PREFIX" \
     "$SOURCE_OFFER_RELINK_ROOT/core-runtime-root" \
     "$SOURCE_OFFER_RELINK_ROOT/gcc-runtime" \
     "$FEATURE_POLICY" \
