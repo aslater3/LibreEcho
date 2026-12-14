@@ -1,0 +1,59 @@
+# LibreEcho radar-puffin v0.14.8
+
+LibreEcho 0.14.8 is a fix release for Echo 2nd Gen and Echo Dot 2nd Gen.
+It replaces [0.14.7](radar-puffin-v0.14.7.md).
+
+## Installation and updates
+
+- The installer now fits filesystem metadata into the existing write budget
+  on larger userdata partitions without losing the last blocks. Thanks to
+  @DanieleBuccheri for the original fix (LibreEcho #463, #465).
+- The update screen distinguishes a missing file from a failed verification.
+  More update details and actions are translated into German (LibreEcho-UI
+  #631, #639).
+
+## Voice and alarms
+
+- Local recognition retains speech samples during short pauses in the
+  recognizer and records timing even for empty transcripts (LibreEcho-UI
+  #641, #643). This does not establish the cause of every failed voice turn.
+- Home Assistant turns can finish without spoken audio. Long announcements
+  now wait up to 30 seconds rather than five for the next phrase to be
+  synthesized (LibreEcho-UI #635, #638).
+- A recognized stop request prioritizes a ringing remote timer over radio
+  playback. Failed alarm dismissals are reported. During Do Not Disturb,
+  local alarms flash the ring briefly and volume buttons show the level
+  (LibreEcho-UI #636, #637, #647).
+
+## Audio and connectivity
+
+- Bluetooth reports when saved pairings cannot be restored and allows a
+  retry (LibreEcho-UI #644).
+- The audio driver reports a playback buffer setup failure instead of
+  continuing with an invalid address (LibreEcho-Linux #41). The cause of
+  reported playback hangs remains unconfirmed (LibreEcho #386, #387).
+- Experimental GPT-Live remains off by default. The image includes the
+  service, corrects input conversion to 24 kHz and accepts larger WebSocket
+  handshake headers within a fixed limit. This does not establish end-to-end
+  service compatibility (LibreEcho-Platform #379; LibreEcho-UI #640, #642).
+
+## Upgrading
+
+- **From 0.14.0 through 0.14.7:** in the web UI, open **System › System
+  update**, then choose **Check for updates**, **Install update** and
+  **Reboot**. Use the online updater rather than manual file upload
+  (LibreEcho-Platform #316).
+- **From 0.13.x:** the old updater cannot install v3 packages. Follow the
+  [installation guide](https://github.com/aslater3/LibreEcho/blob/main/docs/install/README.md).
+  Reinstallation erases userdata, including settings, accounts, Wi-Fi
+  credentials and pairings. On older Echo 2nd Gen installations, check the
+  [boot-chain migration requirements](https://github.com/aslater3/LibreEcho/tree/main/tools/radar-kaeru-migration)
+  before reinstalling.
+
+## Validation
+
+**Not yet tested on hardware:** the 0.14.8 candidate has not been validated
+on either model. Installation, OTA and rollback, repeated voice commands,
+announcements, alarm dismissal, ring indicators, Bluetooth restoration,
+playback and update messages still need device checks. GPT-Live needs a
+check that it stays inactive by default.
