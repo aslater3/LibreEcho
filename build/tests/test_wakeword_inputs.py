@@ -154,6 +154,29 @@ class WakeWordInputTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         self.module.stage(inventory, base / "out", base)
 
+    def test_archive_stage_also_authenticates_json_metadata(self):
+        import io
+        import tarfile
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            archive = base / "models.tar"
+            with tarfile.open(archive, "w") as tar:
+                entry = tarfile.TarInfo("source/models/v2/alexa.json")
+                entry.size = len(b"reviewed")
+                tar.addfile(entry, io.BytesIO(b"reviewed"))
+            record = dict(self.records["micro-wake-word-models-source"],
+                          archive_url="https://example.invalid/models.tar",
+                          archive_sha256=hashlib.sha256(archive.read_bytes()).hexdigest(),
+                          models=[{"path": "models/v2/alexa.json",
+                                   "sha256": hashlib.sha256(b"reviewed").hexdigest()}])
+            def fetch(_record, _url, _digest, destination, **_kwargs):
+                destination.write_bytes(archive.read_bytes())
+            with mock.patch.object(self.module, "fetch_archive", side_effect=fetch):
+                self.module.stage({"inputs": [record]}, base / "valid", base)
+                record["models"][0]["sha256"] = "0" * 64
+                with self.assertRaisesRegex(ValueError, "model digest mismatch"):
+                    self.module.stage({"inputs": [record]}, base / "invalid", base)
+
     def test_flat_override_verification_checks_metadata_before_cache(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

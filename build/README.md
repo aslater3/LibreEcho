@@ -42,8 +42,11 @@ not release-default approval or hardware acceptance. The existing
 `wake-et` dependency and `wake-runtime` daemon caches remain, with an additional
 `wake-tflm` cache for the runtime, frontend archives, headers and model bundle.
 The daemon cache identity includes both dependency keys. TFLM, FlatBuffers,
-KissFFT, printf and all five upstream v2 model files retain the #401 pins;
-ExecuTorch programs and openWakeWord model pins are unchanged. Both selectable
+KissFFT, printf and all five upstream v2 TFLite models retain the #401 pins;
+all five accompanying JSON metadata files are additionally digest-pinned.
+Both source staging and explicit local model overrides authenticate those ten
+files before dependency-cache reuse. ExecuTorch programs and openWakeWord model
+pins are unchanged. Both selectable
 engines expose Alexa and use the configured sensitivity. Release scopes and
 noncommercial model restrictions are unchanged.
 
