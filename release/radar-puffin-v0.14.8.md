@@ -8,6 +8,10 @@ It replaces [0.14.7](radar-puffin-v0.14.7.md).
 - The installer now fits filesystem metadata into the existing write budget
   on larger userdata partitions without losing the last blocks. Thanks to
   @DanieleBuccheri for the original fix (LibreEcho #463, #465).
+- After an update rolls back, the device restores the previous features
+  before the background service records the rollback. This prevents a race
+  that could leave features unavailable on the first boot after rollback
+  (LibreEcho-Platform #384).
 - The update screen distinguishes a missing file from a failed verification.
   More update details and actions are translated into German (LibreEcho-UI
   #631, #639).
