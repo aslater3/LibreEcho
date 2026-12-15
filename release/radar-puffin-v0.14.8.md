@@ -56,8 +56,13 @@ It replaces [0.14.7](radar-puffin-v0.14.7.md).
 
 ## Validation
 
-**Not yet tested on hardware:** the 0.14.8 candidate has not been validated
-on either model. Installation, OTA and rollback, repeated voice commands,
+**Echo 2nd Gen:** We installed the signed 0.14.8 development candidate
+from a 0.15.0 test image using the device updater. The device confirmed
+slot B, loaded its features and passed service checks on both the first
+and second boots. The GPT-Live service was present and reported inactive
+without being enabled (LibreEcho-Platform #379).
+
+**Not yet tested on hardware:** Echo Dot 2nd Gen, fresh installation,
+upgrading from 0.14.7 through the web UI, rollback, repeated voice commands,
 announcements, alarm dismissal, ring indicators, Bluetooth restoration,
-playback and update messages still need device checks. GPT-Live needs a
-check that it stays inactive by default.
+playback, update messages and live provider sessions.
