@@ -34,6 +34,13 @@ archive's default `fastbrick.img`. If the device reports no LK build (an empty
 `lk_build_desc`), the installer stops before any write. The Echo 2nd Gen
 accepts only the builds listed in its row.
 
+### A note about Firebreak
+
+Firebreak (`bboe/firebreak` on GitHub) is an independent project. Its list
+of Echo models covers more devices than LibreEcho supports. If you’ve used
+Firebreak before, check your speaker against the table above. If your model is missing,
+stop here.
+
 ## Equipment
 
 ### Required
