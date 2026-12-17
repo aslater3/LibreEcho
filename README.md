@@ -4,54 +4,64 @@
 
 # LibreEcho
 
-### A repairable, private voice assistant for hardware you already own.
+### A local-first voice assistant and music player for your Echo.
 
 [![Platform checks](https://github.com/aslater3/LibreEcho-Platform/actions/workflows/ota-release.yml/badge.svg?branch=main)](https://github.com/aslater3/LibreEcho-Platform/actions/workflows/ota-release.yml)
 [![UI checks](https://github.com/aslater3/LibreEcho-UI/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/aslater3/LibreEcho-UI/actions/workflows/checks.yml)
-[![Latest OTA](https://img.shields.io/github/v/release/aslater3/LibreEcho?display_name=tag&label=latest%20OTA&logo=github)](https://github.com/aslater3/LibreEcho/releases/latest)
+[![Latest stable release](https://img.shields.io/github/v/release/aslater3/LibreEcho?display_name=tag&label=stable&logo=github)](https://github.com/aslater3/LibreEcho/releases/latest)
 [![Website](https://img.shields.io/badge/site-libreecho.org-16c7d9)](https://libreecho.org/)
 
-[Visit libreecho.org](https://libreecho.org/) | [Join us on Discord](https://discord.gg/5zBcTWjU4H) | [Download the latest release](https://github.com/aslater3/LibreEcho/releases/latest) | [Support the project](https://buymeacoffee.com/libreecho)
+[Visit libreecho.org](https://libreecho.org/) | [Join us on Discord](https://discord.gg/5zBcTWjU4H) | [Latest stable release](https://github.com/aslater3/LibreEcho/releases/latest) | [Support the project](https://buymeacoffee.com/libreecho)
 
 </div>
 
-LibreEcho replaces the software on an Amazon Echo with an open, local-first
-voice assistant. It runs a standalone Linux 6.1 kernel on the MediaTek MT8163,
-is set up and managed from a web control centre on your own network, and
-updates through signed releases that fall back safely if an update fails. Your
-voice, settings and home stay on the device (see
-[Privacy and telemetry](docs/privacy.md)).
+LibreEcho replaces Amazon’s software on the **Echo (2nd Gen)** and **Echo Dot
+(2nd Gen)**. Set timers, play music and use voice commands without Alexa or
+Home Assistant. Wake word detection, speech recognition and spoken replies can
+all run on the speaker. Manage it from a browser on your home network, or
+connect it to Home Assistant as a voice satellite.
+
+## Install or update
+
+| Your speaker | Where to start |
+|---|---|
+| Still running Amazon software | Check the model below, then choose an installer. |
+| Running LibreEcho 0.14.x | In the control centre, go to **System › System update › Check for updates**, then **Install update** and **Reboot**. No USB cable needed. |
+| Running LibreEcho 0.13.x | [Reinstall over USB](docs/install/README.md#already-running-libreecho). The 0.13 updater cannot read the signed 0.14 update format. |
+| Installation interrupted | [Troubleshoot the installation](docs/install/README.md#troubleshooting) before starting over. A reinstall erases your settings. |
+
+[Latest stable release and notes](https://github.com/aslater3/LibreEcho/releases/latest) ·
+[All releases, including development builds](https://github.com/aslater3/LibreEcho/releases)
 
 ## Supported devices
 
-One release covers both models. The installer reads the device's fastboot
-product and picks the matching build automatically.
+The stable release includes both models, even though its tag starts with
+`radar-puffin`. The installer selects the build by the device’s fastboot product.
 
-| Device | Target | Fastboot product | How it connects | Fastboot entry (stock device) |
-|---|---|---|---|---|
-| **Amazon Echo (2nd Gen)** | `radar_puffin` | `RADAR` | USB pins on the bottom: pogo-pin adapter or a soldered cable | Hold **Action** while plugging in power |
-| **Amazon Echo Dot (2nd Gen)** | `biscuit` | `BISCUIT` | Its own micro-USB port; no opening needed | Hold **Action** while plugging in the micro-USB cable |
+| Device | Target | Fastboot product | USB connection |
+|---|---|---|---|
+| **Echo (2nd Gen)** | `radar_puffin` | `RADAR` | Pogo-pin adapter or soldered cable on the base contacts |
+| **Echo Dot (2nd Gen)** | `biscuit` | `BISCUIT` | Data-capable micro-USB cable; no opening required |
 
-Both models run the same kernel, system and features, with a speaker profile
-tuned for each. Echo Dot support is newer and has had less field testing than
-the Echo; please report Dot problems with a diagnostic bundle from
-**Settings**.
+Both run Linux 6.1 on the MediaTek MT8163, with speaker tuning for each model.
+If a full-size Echo reports `BISCUIT`, **stop** and read the
+[old boot chain guidance](docs/install/README.md#echo-2nd-gen-on-the-old-boot-chain-kaeru-migration).
 
-The current stable release is
-[`radar-puffin-v0.14.4`](https://github.com/aslater3/LibreEcho/releases/tag/radar-puffin-v0.14.4)
-([release note](release/radar-puffin-v0.14.4.md)). See
-[the 0.14.0 release note](release/radar-puffin-v0.14.0.md) for what is new in
-the 0.14 line and the [changelog](CHANGELOG.md) for every release.
+## First installation
 
-## Install
+> [!WARNING]
+> Installation replaces the stock software and **erases user data**, including
+> accounts, Wi-Fi settings and pairings. Unplug the Echo before connecting,
+> moving or removing the adapter on its base. No shorting is needed.
 
-The complete procedure is the
-[Echo 2nd Gen one-shot installation guide](docs/install/README.md), which also
-covers the Echo Dot 2nd Gen. Read it before you start. The short version
-follows.
+- **Browser (preview):** The [WebUSB installer](https://libreecho.org/#web-installer)
+  runs in desktop Chrome or Edge. It has not been fully tested.
+- **Linux:** Read the [Echo 2nd Gen one-shot installation guide](docs/install/README.md)
+  before following the quick start below. It covers both models, required files,
+  safety checks and recovery. A [rootless Podman option](docs/install/podman.md)
+  is also available.
 
-**No shorting is needed.** Installation runs over USB fastboot from the stock
-bootloader.
+## Linux quick start
 
 ### 1. Get the host tools
 
@@ -67,9 +77,9 @@ sudo apt-get install adb fastboot e2fsprogs
 
 - **Echo 2nd Gen:** remove only the outer cover on the base and seat a pogo-pin
   adapter on the six gold USB contacts. A printable keyed plug is in
-  [`tools/`](tools/README.md#echo-gen-2-pogo-pin-plug-v6-keyed), and a ready-made
-  adapter will be on sale soon. Alternatively, solder a USB cable to the D+, D−
-  and GND pads using the [disassembly guide](docs/disassembly/echo-gen-2/README.md).
+  [`tools/`](tools/README.md#echo-gen-2-pogo-pin-plug-v6-keyed). Alternatively,
+  solder a USB cable to the D+, D− and GND pads using the
+  [disassembly guide](docs/disassembly/echo-gen-2/README.md).
   With the power adapter unplugged, connect USB to the computer, then hold
   **Action** and plug the power in.
 - **Echo Dot 2nd Gen:** hold **Action** and plug a data-capable micro-USB cable
@@ -115,45 +125,28 @@ any other file.
   --fastboot-serial auto --slots both --execute-hardware
 ```
 
-The installer unlocks the device only if it is locked, formats userdata, writes
-and verifies both boot slots, installs the voice and media features, then opens
-the first-boot setup page at `http://127.0.0.1:18080/setup.html` over USB. If
-the connection is interrupted it can resume safely; read
-[Recovering from a forwarding failure](docs/install/README.md#recovering-from-a-forwarding-failure)
-before re-running anything.
+### 4. Finish setup
 
-### 4. Set it up
+Leave the installer running and USB connected until setup finishes. If the
+browser does not open, visit `http://127.0.0.1:18080/setup.html` on the
+computer running the installer. Create an administrator account and join Wi-Fi.
+If the setup page disappears after a reboot, see
+[Recovering from a forwarding failure](docs/install/README.md#recovering-from-a-forwarding-failure).
 
-Create the administrator account and join Wi-Fi in the setup wizard. After
-that, the control centre is at `http://libreecho.local:8080/` (or
-`http://<device-ip>:8080/`). Later releases install from **Settings**.
+After setup, open `http://libreecho.local:8080/` or `http://<device-ip>:8080/`
+from your home network.
 
-### Upgrading from 0.13, or reinstalling
+## Recovery and reinstallation
 
-A device on 0.13.x cannot update itself to 0.14. Reinstall it with the steps
-above. Installing formats userdata, so run the setup wizard again afterwards.
+To resume an interrupted installation, use `--continue` with the same release.
+To start over, follow the [reinstallation guide](docs/install/README.md#reinstalling-over-an-existing-installation).
+**Reinstalling erases user data.** For routine updates, use the control centre instead.
 
-To reinstall a device that already has a 0.14 installation, for example a
-0.14.0 install that stopped at *waiting for startup-ready*, use the
-`--reinstall` option of the 0.14.1 or later wrapper. It does not repeat the unlock and moves a
-running device into fastboot itself. It **erases userdata** and asks you to
-type `ERASE` first:
+### Early Echo 2nd Gen installations
 
-```sh
-TAG=radar-puffin-v0.14.4
-curl -fL -o run-one-shot.sh "https://github.com/aslater3/LibreEcho/releases/download/${TAG}/libreecho-${TAG}-run-one-shot.sh"
-chmod +x run-one-shot.sh
-./run-one-shot.sh "$TAG" --reinstall --execute-hardware
-```
-
-### Early Echo 2nd Gen installs on the old boot chain
-
-Some Echo 2nd Gen units installed before the Echo-specific bootloader existed
-still report `BISCUIT` in fastboot. The
-[Radar Kaeru migration kit](tools/radar-kaeru-migration/README.md) converts the
-boot chain in place, with gated writes, backups and readback checks. Always run
-its `--dry-run` first. Its full write path has not yet been run end to end on an
-old-chain device, so treat early conversions as a test and keep the logs.
+The [Radar migration guide](tools/radar-kaeru-migration/README.md) covers
+full-size Echo devices that still identify as `BISCUIT`. This is not the
+normal Echo Dot installation path.
 
 ### Going back to stock Fire OS
 
@@ -173,11 +166,14 @@ unlocked.
   alarms, radio, AirPlay, Bluetooth and the local voice modes keep working when
   Home Assistant is down: see
   [What keeps working when Home Assistant is down](docs/without-home-assistant.md).
-- **Music and audio.** AirPlay (from Music Assistant, use Sendspin or an AirPlay
-  streaming mode that works: see [the Sendspin guide](docs/audio/sendspin.md)),
-  multiroom audio with Music Assistant (Sendspin), internet radio (including HLS/AAC streams such
-  as BBC radio), Opus and Ogg playback, USB storage browsing, and speaker
-  tuning for each model.
+- **Music and audio.** Stream over Bluetooth or AirPlay, sync rooms with
+  [Music Assistant and Sendspin](docs/audio/sendspin.md), tune in to internet
+  radio or browse music on USB storage. Adjust how far music dips while the
+  assistant listens and replies under **Audio**.
+- **Lights and clocks.** Enable the directional listening ring or Aurora idle
+  lighting, or pair an Echo Wall Clock over Bluetooth to display timers, alarms
+  and reminders. These options are off by default.
+
 - **Nursery.** A baby monitor that streams to phones, including iPhone Safari,
   plus white, pink and brown noise and sleep sounds with an optional heartbeat.
   The Action button can switch a sleep sound on and off.
@@ -192,49 +188,37 @@ unlocked.
 
 ## Privacy
 
-LibreEcho sends one anonymous weekly ping to count active devices by hardware
-model and version. It carries no device ID, serial number, MAC address or
-account, setup and the **Privacy** page show the exact body sent, and from
-0.14.5 it can be switched off on the **Privacy** page. Health, usage and crash
-report choices start ticked on new setups and can be turned off; this release
-only records the choice and sends no health, usage or crash data. Details:
-[Privacy and telemetry](docs/privacy.md).
+Local voice mode runs on the speaker. Features such as weather, internet radio
+and remote voice services use the network.
 
-## Hardware roadmap
+By default, LibreEcho sends an anonymous weekly active-device count. It includes
+hardware, version and update channel, but no serial number, MAC address or
+account. From 0.14.5, turn it off under **Privacy › Active-device count**.
+In 0.14, the separate health, usage and crash report options record your choice
+but send no reports. See [Privacy and telemetry](docs/privacy.md) for the exact
+fields and defaults.
 
-| Status | Devices |
-|---|---|
-| **LibreEcho working** (MT8163) | Echo 2nd Gen (`radar` / Puffin), Echo Dot 2nd Gen (`biscuit`) |
-| **Next candidates** (MT8516 family) | Echo Dot 3rd Gen (`donut` / `crumpet`), Echo 3rd Gen (`pascal`), Echo Plus 2nd Gen (`lidar`), Echo Studio (`octave`) |
+## Other devices
 
-Access to a device is not the same as a completed port: each new target still
-needs device-specific kernel, recovery, packaging and runtime validation.
+The **Echo Plus (2nd Gen)** (`lidar`) is an [experimental port](https://github.com/aslater3/LibreEcho/pull/451)
+on the 0.15 development line, not a supported target of the 0.14 stable installer.
+Do not use the instructions above for other Echo models.
 
-The MT8183 family is an active research area: Kaeru contains explicit MT8183
-support and Amazon-specific LK groundwork for the Fire HD 10 (2019), but an
-initial-access route still needs proving. MT8512 and MT8519 devices are also
-research candidates for possible Fenrir <code>bl2_ext</code> applicability; this
-does not mean Fenrir is currently proven on Echo hardware.
-
-See the [full hardware compatibility and porting matrix](https://libreecho.org/#hardware-roadmap)
-on the website, including relevant access repositories and the suggested porting
-priority.
-
-To add a model yourself, follow the
-[porting guide](docs/porting/README.md). It covers target profiles, the device
-tree, audio, light and button mapping and the acceptance checklist, using the
-Echo Dot 2nd Gen as the worked example.
+See the [hardware compatibility table](https://libreecho.org/#hardware) or
+use the [porting guide](docs/porting/README.md) to work on another model.
 
 ## Repositories
 
 | Repository | Owns |
 | --- | --- |
-| [`LibreEcho`](https://github.com/aslater3/LibreEcho) | Product site, hosted image CI, documentation, support, roadmap, issues, release notes, and OTA distribution |
+| [`LibreEcho`](https://github.com/aslater3/LibreEcho) | Hosted image CI, documentation, support, roadmap, issues, release notes, and OTA distribution |
 | [`LibreEcho-Platform`](https://github.com/aslater3/LibreEcho-Platform) | ARM32 product tooling, initramfs, feature packaging, and OTA verification/build inputs; the historical 3.18 tree remains here for compatibility |
 | [`LibreEcho-Linux`](https://github.com/aslater3/LibreEcho-Linux) | MT8163 Linux 6.1 kernel on upstream stable history, with kernel-side platform changes and the in-tree connectivity stack. Replaces the archived [`LibreEcho-Linux-6.1`](https://github.com/aslater3/LibreEcho-Linux-6.1), which holds the source for releases up to 0.14.4 |
 | [`LibreEcho-UI`](https://github.com/aslater3/LibreEcho-UI) | Web control centre, HTTP API, service daemons, and UI tests |
+| [LibreEcho-Installer-Web](https://github.com/aslater3/LibreEcho-Installer-Web) | Browser installer site |
 
-See [the repository boundary guide](docs/repositories.md) for where a change belongs.
+See [Contributing](CONTRIBUTING.md) for where to send changes and the
+[build guide](build/README.md) for image and release workflows.
 
 ## Hardware modifications
 
@@ -283,7 +267,7 @@ guidance. Published advisories are archived in
 
 ## License
 
-LibreEcho is released under the MIT License. Component repositories may carry
+This repository uses the [MIT License](LICENSE). Component repositories may carry
 their own copies of the license and additional notices. Release bundles also
 contain third-party components under their own licences, including a
 noncommercial wake-word model; read each release's notes before redistributing.
