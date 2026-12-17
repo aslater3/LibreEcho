@@ -152,11 +152,17 @@ route, response targets, redaction requirements and release-withdrawal
 guidance. Published advisories are archived in
 [SECURITY-ADVISORIES.md](SECURITY-ADVISORIES.md).
 
-## Experimental devices
+## Speakers in development
 
-The **Echo Plus (2nd Gen)** (`lidar`) is an [experimental port](https://github.com/aslater3/LibreEcho/pull/451)
-on the 0.15 development line, not a supported target of the 0.14 stable installer.
-Do not use the instructions above for other Echo models.
+- **Echo Plus (2nd Gen)** (`lidar`) — LibreEcho 0.15 will include
+  [experimental support](https://github.com/aslater3/LibreEcho/pull/451).
+  The 0.14 stable installer covers only the Echo and Echo Dot listed above.
+- **Echo Studio (1st Gen)** (`octave`) — Work is under way and **we need help**.
+  If you own a Studio and can help with testing when a build is ready, or
+  have experience with embedded Linux or speaker audio, [join us on Discord](https://discord.gg/5zBcTWjU4H)
+  and mention Echo Studio.
+
+Please don’t use the installation steps above for either speaker.
 
 Community ports are welcome. The [porting guide](docs/porting/README.md)
 explains how to contribute. Official support depends on repeatable testing
