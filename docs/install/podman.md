@@ -3,6 +3,10 @@
 Tools for the [existing installer](README.md). Read its wiring/safety instructions
 first; nothing flashes automatically.
 
+This container runs the LibreEcho installer. If you’ve used Firebreak
+(`bboe/firebreak`), see the [compatibility note](README.md#a-note-about-firebreak)
+in the main installation guide before you begin.
+
 ## Host
 
 Debian/Ubuntu prerequisites (one-time administrator setup):
