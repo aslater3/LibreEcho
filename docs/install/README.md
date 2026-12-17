@@ -167,7 +167,7 @@ to be shorted.
    cable at the computer end, then repeat steps 1 and 3. While still holding
    the button, plug the cable into the computer, and check again.
 
-### Echo Dot 2nd Gen (`biscuit`, experimental)
+### Echo Dot 2nd Gen (`biscuit`)
 
 The Dot does not need to be opened. Its micro-USB port carries both power and
 data, so one data-capable micro-USB cable to the computer is all you need.
