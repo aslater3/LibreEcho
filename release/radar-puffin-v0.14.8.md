@@ -24,6 +24,13 @@ It replaces [0.14.7](radar-puffin-v0.14.7.md).
   layouts; selecting a model still uses the existing wake engine. Thanks to
   @Ares9323 for the original design (LibreEcho-UI #655).
 
+- Restoring an exported configuration now works on the device. It keeps
+  the hostname, MAC overrides and running service selections rather than
+  copying another device’s identity or claiming to start services.
+- When factory identity data lacks a MAC address, the ESPHome integration
+  now looks for the Wi-Fi adapter’s permanent address first. Thanks to
+  @TomGrozev for both fixes (LibreEcho-UI #591, #604).
+
 ## Voice and alarms
 
 - Local recognition retains speech samples during short pauses in the
