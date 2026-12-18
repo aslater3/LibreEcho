@@ -7,7 +7,8 @@ Security advisories are listed separately in
 
 See [the 0.14.8 release note](release/radar-puffin-v0.14.8.md). Fixes installer
 sizing on larger devices, cut-off announcements, lost speech samples and
-alarm dismissal feedback.
+alarm dismissal feedback. The Overview now keeps hardware readings separate
+from their bars, and the header shows available updates.
 
 ## radar-puffin-v0.14.7
 
