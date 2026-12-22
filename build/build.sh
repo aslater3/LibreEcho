@@ -2113,6 +2113,16 @@ fi
   echo "ERROR: STT feature payload package is incomplete" >&2
   exit 1
 }
+# Public inputs pin the upstream graph. Platform masks missing history at
+# package time. Verify the delivered graph even when adopting a cached payload.
+stt_decoder_expected=c03d093958235e695c65ca330f45567cd927ba224df11857f93e996be9cea291
+stt_decoder_path=usr/local/share/libreecho/stt/decoder-epoch-99-avg-1.int8.onnx
+stt_decoder_actual="$(unsquashfs -processors 1 -cat "$STT_PAYLOAD" "$stt_decoder_path" | sha256sum | cut -d' ' -f1)"
+if [[ "$stt_decoder_actual" != "$stt_decoder_expected" ]]; then
+  echo "ERROR: packaged STT decoder does not match the corrected Zipformer graph" >&2
+  exit 1
+fi
+echo "stt_decoder_sha256=$stt_decoder_actual"
 stt_payload_sha="$(sha256sum "$STT_PAYLOAD" | awk '{print $1}')"
 stt_payload_size="$(stat -c %s "$STT_PAYLOAD")"
 stt_feature_manifest_sha="$(sha256sum "$STT_FEATURE_MANIFEST" | awk '{print $1}')"
