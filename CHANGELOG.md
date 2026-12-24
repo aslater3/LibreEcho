@@ -3,6 +3,13 @@
 Security advisories are listed separately in
 [SECURITY-ADVISORIES.md](SECURITY-ADVISORIES.md).
 
+## radar-puffin-v0.14.8
+
+See [the 0.14.8 release note](release/radar-puffin-v0.14.8.md). Fixes installer
+sizing on larger devices, cut-off announcements, lost speech samples and
+alarm dismissal feedback. The Overview now keeps hardware readings separate
+from their bars, and the header shows available updates.
+
 ## radar-puffin-v0.14.7
 
 See [the 0.14.7 release note](release/radar-puffin-v0.14.7.md). Fixes updates
