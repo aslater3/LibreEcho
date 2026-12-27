@@ -40,12 +40,13 @@ It replaces [0.14.7](https://github.com/aslater3/LibreEcho/releases/tag/radar-pu
   This targets commands spoken immediately after the wake word. If a turn
   still times out, please report the model and whether pausing helped
   ([#456](https://github.com/aslater3/LibreEcho/issues/456)).
-- Piper can prepare several phrases before playback to reduce gaps. This
-  can delay the first word. On Echo 2nd Gen, local synthesis uses three
-  workers by default (LibreEcho-UI #661; LibreEcho-Platform #388).
+- Local Piper now prepares the next phrase while the current one plays
+  to reduce gaps in longer replies. This is on by default on both models
+  for in-process streaming. Remote Wyoming speech is unchanged. Experimental
+  phrase splitting and volume normalisation remain off by default.
+  On Echo 2nd Gen, local synthesis uses three workers by default (LibreEcho-UI #661).
 - Direct English questions about the time and date can be answered locally
-  using the speaker’s time zone and clock settings. Experimental speech
-  lookahead and natural phrase splitting remain off by default.
+  using the speaker’s time zone and clock settings.
 - Home Assistant turns can finish without spoken audio. Long announcements
   now wait up to 30 seconds rather than five for the next phrase to be
   synthesized (LibreEcho-UI #635, #638).
