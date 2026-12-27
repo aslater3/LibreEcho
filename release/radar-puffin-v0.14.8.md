@@ -43,6 +43,9 @@ It replaces [0.14.7](https://github.com/aslater3/LibreEcho/releases/tag/radar-pu
 - Piper can prepare several phrases before playback to reduce gaps. This
   can delay the first word. On Echo 2nd Gen, local synthesis uses three
   workers by default (LibreEcho-UI #661; LibreEcho-Platform #388).
+- Direct English questions about the time and date can be answered locally
+  using the speaker’s time zone and clock settings. Experimental speech
+  lookahead and natural phrase splitting remain off by default.
 - Home Assistant turns can finish without spoken audio. Long announcements
   now wait up to 30 seconds rather than five for the next phrase to be
   synthesized (LibreEcho-UI #635, #638).
