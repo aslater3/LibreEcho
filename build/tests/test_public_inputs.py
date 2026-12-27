@@ -75,6 +75,43 @@ class PublicInputTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.fetch({"name":"private","url":"","sha256":"","redistribution":"blocked-private","kind":"model","license":""}, Path("/tmp/nope"))
 
+    def test_offline_cache_miss_preserves_exception_without_network_or_mirrors(self):
+        record = {
+            "name": "sendspin-sdk", "redistribution": "cleared",
+            "url": "https://example.invalid/source.tar.gz",
+            "mirror_urls": ["https://mirror.invalid/source.tar.gz"],
+            "sha256": "c" * 64,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            destination = root / "source.tar.gz"
+            with mock.patch.object(module, "download_to") as download:
+                with self.assertRaisesRegex(
+                    FileNotFoundError, "no cached archive embeds commit"
+                ):
+                    module.fetch(record, destination, archive_dir=root, commit="a" * 40)
+            download.assert_not_called()
+            self.assertFalse(destination.exists())
+            self.assertFalse(destination.with_name(destination.name + ".part").exists())
+
+    def test_online_fetch_still_retries_mirrors_after_missing_file(self):
+        record = {
+            "name": "source", "redistribution": "cleared",
+            "url": "https://example.invalid/source.tar.gz",
+            "mirror_urls": ["https://mirror.invalid/source.tar.gz"],
+            "sha256": "c" * 64,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            destination = Path(tmp) / "source.tar.gz"
+            with mock.patch.object(
+                module, "download_verified", side_effect=[FileNotFoundError("transport"), None]
+            ) as verify:
+                self.assertEqual(module.fetch(record, destination), destination)
+            self.assertEqual(
+                [call.args[0] for call in verify.call_args_list],
+                [record["url"], *record["mirror_urls"]],
+            )
+
     def test_inventory_entrypoint_fails_closed_when_blocked(self):
         data = module.load(ROOT / "build/inputs/public-inputs.json")
         self.assertEqual(data["status"], "partially-cleared")

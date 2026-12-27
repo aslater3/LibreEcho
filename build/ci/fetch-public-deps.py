@@ -393,11 +393,19 @@ def fetch(
 ) -> Path:
     if record["redistribution"] != "cleared":
         raise ValueError(f"input is not cleared: {record['name']}")
+    # An explicit local pool is exclusive, not a transport to retry. Preserve
+    # its cache-miss FileNotFoundError contract instead of wrapping it in the
+    # online mirror failure summary.
+    if archive_dir is not None:
+        download_verified(
+            record["url"], record["sha256"], destination,
+            archive_dir=archive_dir, commit=commit,
+        )
+        return destination
     # The declared digest is the identity: a mirror that serves the same bytes
     # is the same archive, and download_verified refuses anything else.  Only a
     # transport failure or a digest mismatch moves on to the next URL.
-    urls = [record["url"]] if archive_dir is not None else [
-        record["url"], *record.get("mirror_urls", [])]
+    urls = [record["url"], *record.get("mirror_urls", [])]
     failures = []
     for url in urls:
         try:
