@@ -1,7 +1,7 @@
 # LibreEcho radar-puffin v0.14.8
 
 LibreEcho 0.14.8 is a fix release for Echo 2nd Gen and Echo Dot 2nd Gen.
-It replaces [0.14.7](radar-puffin-v0.14.7.md).
+It replaces [0.14.7](https://github.com/aslater3/LibreEcho/releases/tag/radar-puffin-v0.14.7).
 
 ## Installation and updates
 
@@ -36,6 +36,13 @@ It replaces [0.14.7](radar-puffin-v0.14.7.md).
 - Local recognition retains speech samples during short pauses in the
   recognizer and records timing even for empty transcripts (LibreEcho-UI
   #641, #643). This does not establish the cause of every failed voice turn.
+- The local Zipformer recognizer now starts with corrected decoder history.
+  This targets commands spoken immediately after the wake word. If a turn
+  still times out, please report the model and whether pausing helped
+  ([#456](https://github.com/aslater3/LibreEcho/issues/456)).
+- Piper can prepare several phrases before playback to reduce gaps. This
+  can delay the first word. On Echo 2nd Gen, local synthesis uses three
+  workers by default (LibreEcho-UI #661; LibreEcho-Platform #388).
 - Home Assistant turns can finish without spoken audio. Long announcements
   now wait up to 30 seconds rather than five for the next phrase to be
   synthesized (LibreEcho-UI #635, #638).
@@ -85,7 +92,7 @@ slot B, loaded its features and passed service checks on both the first
 and second boots. The GPT-Live service was present and reported inactive
 without being enabled (LibreEcho-Platform #379).
 
-**Not yet tested on hardware:** the revised dashboard on either model,
+**Not yet confirmed on the final candidate:** the revised dashboard on either model,
 Echo Dot 2nd Gen, fresh installation,
 upgrading from 0.14.7 through the web UI, rollback, repeated voice commands,
 announcements, alarm dismissal, ring indicators, Bluetooth restoration,
