@@ -68,26 +68,47 @@ The native procedure below is unchanged.
 
 ## Already running LibreEcho?
 
-- **0.14.x:** you do not need this guide. Update over the air from the web UI:
-  **System › System update › Check for updates**, then **Install update**, then
-  **Reboot**.
-- **0.13.x:** reinstall with this guide. The 0.13 updater cannot install the
-  signed OTA v3 packages that 0.14 uses, so update checks report
-  `downloaded_package_invalid` and the device stays on 0.13. The installer
-  formats userdata: settings, Wi-Fi credentials, accounts and pairings are not
-  kept, and you run setup again after the first boot. From 0.14 on, updates
-  install from the web UI.
-- **Echo 2nd Gen on the old boot chain:** if `fastboot getvar product` reports
-  `BISCUIT` on an Echo 2nd Gen, or the installer fails with
-  `boot_a_x readback hash mismatch`, run the
-  [Kaeru migration](#echo-2nd-gen-on-the-old-boot-chain-kaeru-migration) first.
-  An Echo Dot that stops with `runs the Kaeru chain ... legacy _x partition
-  table` or `boot_a_x readback hash mismatch` needs only the kit's `--gpt-fix`;
-  see [`boot_a_x readback hash mismatch`](#boot_a_x-readback-hash-mismatch).
-- **A previous install that did not finish:** see
-  [Reinstalling over an existing installation](#reinstalling-over-an-existing-installation).
-- **Going back to Amazon's Fire OS:** see
-  [Going back to stock Fire OS](restore-stock.md).
+### Upgrading to 0.14.8
+
+The published stable release is
+[`radar-puffin-v0.14.8`](https://github.com/aslater3/LibreEcho/releases/tag/radar-puffin-v0.14.8),
+for Echo 2nd Gen (`radar_puffin`) and Echo Dot 2nd Gen (`biscuit`). This section
+is for existing installations; it does not change the initial-install procedure
+below. Read the published release notes for the changes and validation limits.
+
+- **From 0.14.0 through 0.14.7:** use the online updater in the web control
+  centre. Open **System › System update**, choose **Check for updates**, then
+  **Install update** and **Reboot** when prompted. Use the online updater
+  rather than manual file upload; older update screens have a known manual
+  upload issue. A normal OTA update preserves your settings; do not reinstall
+  just to move from one of these versions to 0.14.8.
+- **From 0.13.x:** the old updater cannot install the signed OTA v3 packages
+  used by 0.14. An update check may report `downloaded_package_invalid` and
+  leave the device on 0.13. Reinstallation is required: use the
+  [existing reinstallation guide](#reinstalling-over-an-existing-installation)
+  together with the published 0.14.8 release notes. **Reinstallation erases userdata**,
+  including settings, accounts, Wi-Fi credentials and pairings. You must run
+  setup again afterwards.
+- **Older Echo 2nd Gen installations:** before reinstalling, review the
+  [existing migration requirements](../../tools/radar-kaeru-migration/README.md).
+  Do not assume every old installation can follow the same route. If the
+  device's compatibility is unclear or an installer reports a compatibility
+  failure, stop and ask for support rather than retrying with substitute files.
+- **A previous install that did not finish:** read
+  [Reinstalling over an existing installation](#reinstalling-over-an-existing-installation)
+  before starting again. Reinstallation is destructive, not an OTA repair.
+- **Going back to Amazon's Fire OS:** see the existing
+  [Going back to stock Fire OS guide](restore-stock.md).
+
+After updating, check the reported version and speaker volume. The final
+candidate's Radar checks observed a volume change across boots. Publication
+is not proof that every upgrade route was tested: the release notes record
+Radar device-updater and second-boot checks, but not the final candidate's
+Echo Dot hardware, 0.14.7 web update, fresh installation or rollback tests.
+If the device reports a failed update or returns to the previous version,
+keep the status and redacted diagnostics and ask for
+[support](https://github.com/aslater3/LibreEcho/issues/new/choose); do not
+repeatedly reinstall to hide the failure.
 
 ## 1. Download and verify the release
 

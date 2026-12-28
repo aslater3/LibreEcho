@@ -38,10 +38,26 @@ the Echo; please report Dot problems with a diagnostic bundle from
 **Settings**.
 
 The current stable release is
-[`radar-puffin-v0.14.4`](https://github.com/aslater3/LibreEcho/releases/tag/radar-puffin-v0.14.4)
-([release note](release/radar-puffin-v0.14.4.md)). See
+[`radar-puffin-v0.14.8`](https://github.com/aslater3/LibreEcho/releases/tag/radar-puffin-v0.14.8)
+([published release notes](https://github.com/aslater3/LibreEcho/releases/tag/radar-puffin-v0.14.8)). See
 [the 0.14.0 release note](release/radar-puffin-v0.14.0.md) for what is new in
 the 0.14 line and the [changelog](CHANGELOG.md) for every release.
+
+## Updating an existing installation
+
+For **0.14.0 through 0.14.7**, open **System › System update** in the web
+control centre, then choose **Check for updates**, **Install update** and
+**Reboot**. Use the online updater rather than manual file upload.
+
+For **0.13.x**, reinstallation is required because the old updater cannot
+install v3 packages. **Reinstallation erases userdata**, including settings,
+accounts, Wi-Fi credentials and pairings. Older Echo 2nd Gen installations
+also need their migration requirements checked before reinstalling. Follow
+[Upgrading to 0.14.8](docs/install/README.md#upgrading-to-0148) for the
+supported routes and links to the existing guides. The
+[published release notes](https://github.com/aslater3/LibreEcho/releases/tag/radar-puffin-v0.14.8)
+record what was tested and what remains untested; check the speaker volume
+after updating.
 
 ## Install
 
@@ -126,25 +142,18 @@ before re-running anything.
 
 Create the administrator account and join Wi-Fi in the setup wizard. After
 that, the control centre is at `http://libreecho.local:8080/` (or
-`http://<device-ip>:8080/`). Later releases install from **Settings**.
+`http://<device-ip>:8080/`). Later releases install from **System › System update**.
 
 ### Upgrading from 0.13, or reinstalling
 
-A device on 0.13.x cannot update itself to 0.14. Reinstall it with the steps
-above. Installing formats userdata, so run the setup wizard again afterwards.
+A device on 0.13.x cannot update itself to 0.14. See
+[Upgrading to 0.14.8](docs/install/README.md#upgrading-to-0148) before
+reinstalling. Reinstallation erases userdata, including settings, accounts,
+Wi-Fi credentials and pairings, and requires setup again afterwards.
 
-To reinstall a device that already has a 0.14 installation, for example a
-0.14.0 install that stopped at *waiting for startup-ready*, use the
-`--reinstall` option of the 0.14.1 or later wrapper. It does not repeat the unlock and moves a
-running device into fastboot itself. It **erases userdata** and asks you to
-type `ERASE` first:
-
-```sh
-TAG=radar-puffin-v0.14.4
-curl -fL -o run-one-shot.sh "https://github.com/aslater3/LibreEcho/releases/download/${TAG}/libreecho-${TAG}-run-one-shot.sh"
-chmod +x run-one-shot.sh
-./run-one-shot.sh "$TAG" --reinstall --execute-hardware
-```
+For a previous installation that did not finish, follow the existing
+[reinstallation guide](docs/install/README.md#reinstalling-over-an-existing-installation)
+rather than treating a destructive reinstall as a normal update.
 
 ### Early Echo 2nd Gen installs on the old boot chain
 
