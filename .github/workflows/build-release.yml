@@ -219,6 +219,15 @@ jobs:
               platform_ref="${candidate_stem}-platform"
               ui_ref="${candidate_stem}-ui"
             fi
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_BASE_REF" == main &&
+                  "$PR_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" &&
+                  "$GITHUB_HEAD_REF" =~ ^(release|integration)/([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            # Check a back-merge against its matching release set, even while
+            # sibling main branches are still catching up. Resolve once below.
+            component_ref="release/${BASH_REMATCH[2]}"
+            platform_ref="$component_ref"
+            linux_ref="$component_ref"
+            ui_ref="$component_ref"
           elif [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
             component_ref="$GITHUB_REF_NAME"
             platform_ref="$component_ref"

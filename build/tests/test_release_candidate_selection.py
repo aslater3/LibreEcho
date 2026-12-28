@@ -32,6 +32,16 @@ class CandidateSelectionTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.splitlines()
 
+    def test_release_integration_uses_matching_siblings_only_on_owner_main_pr(self):
+        for head in ('release/0.14.8', 'integration/0.14.8'):
+            pr = dict(GITHUB_BASE_REF='main', GITHUB_HEAD_REF=head)
+            self.assertEqual(self.selection(**pr), ['release/0.14.8'] * 3)
+            self.assertEqual(self.selection(**pr, PR_HEAD_REPOSITORY='fork/LibreEcho'), ['main'] * 3)
+            for event in ('push', 'workflow_dispatch'):
+                self.assertEqual(self.selection(**pr, GITHUB_EVENT_NAME=event), ['main'] * 3)
+        for head in ('integration/0.14.8-extra', 'release/0.14', 'fix/ordinary'):
+            self.assertEqual(self.selection(GITHUB_BASE_REF='main', GITHUB_HEAD_REF=head), ['main'] * 3)
+
     def test_same_owner_coordinated_014_candidates(self):
         self.assertEqual(self.selection(), ['fix/forward-port-01314'] * 3)
 
