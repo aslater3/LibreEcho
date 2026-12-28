@@ -42,8 +42,10 @@ It replaces [0.14.7](https://github.com/aslater3/LibreEcho/releases/tag/radar-pu
   ([#456](https://github.com/aslater3/LibreEcho/issues/456)).
 - Local Piper now prepares the next phrase while the current one plays
   to reduce gaps in longer replies. This is on by default on both models
-  for in-process streaming. Remote Wyoming speech is unchanged. Experimental
-  phrase splitting and volume normalisation remain off by default.
+  for in-process streaming. Piper also normalises each phrase by default
+  to reduce changes in loudness between sentences. Remote Wyoming speech
+  and media volume levelling are unchanged. Experimental phrase splitting
+  remains off by default.
   On Echo 2nd Gen, local synthesis uses three workers by default (LibreEcho-UI #661).
 - Direct English questions about the time and date can be answered locally
   using the speaker’s time zone and clock settings.
