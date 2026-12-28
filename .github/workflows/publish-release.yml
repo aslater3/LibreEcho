@@ -19,7 +19,7 @@ on:
       target:
         description: Validated board
         type: choice
-        options: [radar_puffin, biscuit]
+        options: [radar_puffin, biscuit, lidar]
         default: radar_puffin
         required: true
 
@@ -88,8 +88,16 @@ jobs:
           repository: ${{ github.repository }}
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          name: ${{ steps.artifact.outputs.name }}
+          pattern: ${{ steps.artifact.outputs.name }}*
+          merge-multiple: false
           path: request-artifact
+      - name: Join isolated build families
+        env:
+          ARTIFACT_NAME: ${{ steps.artifact.outputs.name }}
+        run: |
+          if [[ -f build/ci/collect_release_artifacts.py ]]; then
+            python3 build/ci/collect_release_artifacts.py --root request-artifact --artifact-name "$ARTIFACT_NAME"
+          fi
       - id: route
         env:
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
@@ -124,17 +132,25 @@ jobs:
           expected="libreecho-${HEAD_BRANCH#release/}-${HEAD_SHA:0:7}"
           mapfile -t matches < <(
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" --paginate \
-              --jq ".artifacts[] | select(.name == \"$expected\" and .expired == false) | .name"
+              --jq ".artifacts[] | select((.name == \"$expected\" or .name == \"$expected-mt8167-arm64\") and .expired == false) | .name"
           )
-          test "${#matches[@]}" -eq 1
-          printf 'name=%s\n' "${matches[0]}" >>"$GITHUB_OUTPUT"
+          test "${#matches[@]}" -ge 1
+          printf 'name=%s\n' "$expected" >>"$GITHUB_OUTPUT"
       - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
         with:
           repository: ${{ github.repository }}
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          name: ${{ steps.artifact.outputs.name }}
+          pattern: ${{ steps.artifact.outputs.name }}*
+          merge-multiple: false
           path: verified-build
+      - name: Join isolated build families
+        env:
+          ARTIFACT_NAME: ${{ steps.artifact.outputs.name }}
+        run: |
+          if [[ -f build/ci/collect_release_artifacts.py ]]; then
+            python3 build/ci/collect_release_artifacts.py --root verified-build --artifact-name "$ARTIFACT_NAME"
+          fi
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.11'
@@ -284,6 +300,21 @@ jobs:
             --jq 'select(.draft == false and .prerelease == true) | .id' | grep -qx "$release_id"
           echo "dev_release=PASS tag=$tag assets=${#assets[@]}"
 
+      - name: Prepare mirror handoff (no sync or pointer mutation)
+        env:
+          RELEASE_TAG: ${{ steps.prepare.outputs.release_tag }}
+          LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256: ${{ vars.LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256 }}
+        run: |
+          if [[ -f build/ci/mirror_handoff.py ]]; then
+            python3 build/ci/mirror_handoff.py --assets release-assets --tag "$RELEASE_TAG" --output mirror-handoff.json
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dev-mirror-handoff-${{ github.event.workflow_run.id }}
+          path: mirror-handoff.json
+          if-no-files-found: ignore
+          retention-days: 7
+
   publish-stable:
     needs: route-publication
     if: needs.route-publication.outputs.channel == 'stable'
@@ -310,17 +341,25 @@ jobs:
           expected="libreecho-${HEAD_BRANCH#release/}-${HEAD_SHA:0:7}"
           mapfile -t matches < <(
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" --paginate \
-              --jq ".artifacts[] | select(.name == \"$expected\" and .expired == false) | .name"
+              --jq ".artifacts[] | select((.name == \"$expected\" or .name == \"$expected-mt8167-arm64\") and .expired == false) | .name"
           )
-          test "${#matches[@]}" -eq 1
-          printf 'name=%s\n' "${matches[0]}" >>"$GITHUB_OUTPUT"
+          test "${#matches[@]}" -ge 1
+          printf 'name=%s\n' "$expected" >>"$GITHUB_OUTPUT"
       - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
         with:
           repository: ${{ github.repository }}
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          name: ${{ steps.artifact.outputs.name }}
+          pattern: ${{ steps.artifact.outputs.name }}*
+          merge-multiple: false
           path: verified-build
+      - name: Join isolated build families
+        env:
+          ARTIFACT_NAME: ${{ steps.artifact.outputs.name }}
+        run: |
+          if [[ -f build/ci/collect_release_artifacts.py ]]; then
+            python3 build/ci/collect_release_artifacts.py --root verified-build --artifact-name "$ARTIFACT_NAME"
+          fi
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.11'
@@ -437,3 +476,17 @@ jobs:
           RELEASE_NOTES: ${{ steps.request.outputs.release_notes }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: build/ci/publish-stable-release.sh
+      - name: Prepare mirror handoff (no sync or pointer mutation)
+        env:
+          RELEASE_TAG: ${{ steps.request.outputs.release_tag }}
+          LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256: ${{ vars.LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256 }}
+        run: |
+          if [[ -f build/ci/mirror_handoff.py ]]; then
+            python3 build/ci/mirror_handoff.py --assets release-assets --tag "$RELEASE_TAG" --output mirror-handoff.json
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stable-mirror-handoff-${{ github.event.workflow_run.id }}
+          path: mirror-handoff.json
+          if-no-files-found: ignore
+          retention-days: 7

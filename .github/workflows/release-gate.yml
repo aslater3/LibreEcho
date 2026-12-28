@@ -17,6 +17,7 @@ on:
       - 'tools/check-release-components.py'
       - 'tools/check-public-metadata.py'
       - 'tools/test_release_tools.py'
+      - 'tools/test_publisher_activation.py'
       - 'tools/libreecho-install.py'
       - 'tools/libreecho-install.py.sha256'
       - 'tools/run-one-shot.sh'
@@ -52,6 +53,7 @@ on:
       - 'tools/check-release-components.py'
       - 'tools/check-public-metadata.py'
       - 'tools/test_release_tools.py'
+      - 'tools/test_publisher_activation.py'
       - 'tools/libreecho-install.py'
       - 'tools/libreecho-install.py.sha256'
       - 'tools/run-one-shot.sh'
@@ -121,6 +123,8 @@ jobs:
             --release-scope community-noncommercial
       - name: Verify build purpose and discovery routing
         run: python -B -m unittest build.tests.test_release_route build.tests.test_publish_dev_pointer -v
+      - name: Verify default-branch publisher activation and legacy compatibility
+        run: python -B -m unittest tools.test_publisher_activation -v
       - name: Test the LibreEcho News feed generator and checker
         run: python -B -m unittest build.tests.test_generate_news -v
       - name: Verify public installer mirror
