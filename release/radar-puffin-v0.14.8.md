@@ -92,14 +92,21 @@ It replaces [0.14.7](https://github.com/aslater3/LibreEcho/releases/tag/radar-pu
 
 ## Validation
 
-**Earlier candidate, before the dashboard changes (Echo 2nd Gen):** We installed the signed 0.14.8 development candidate
-from a 0.15.0 test image using the device updater. The device confirmed
-slot B, loaded its features and passed service checks on both the first
-and second boots. The GPT-Live service was present and reported inactive
-without being enabled (LibreEcho-Platform #379).
+**Echo 2nd Gen:** We installed the signed candidate from an earlier 0.14.8
+Dev build using the device updater with locally supplied files. The same
+update remained confirmed after a second boot. Wi-Fi and web settings were
+preserved. Both local Piper voices completed queued speech, interruption and
+replacement tests with normalisation enabled. Recorded speech, clock replies
+and multi-sentence announcements passed controlled tests. GPT-Live stayed off.
 
-**Not yet confirmed on the final candidate:** the revised dashboard on either model,
-Echo Dot 2nd Gen, fresh installation,
-upgrading from 0.14.7 through the web UI, rollback, repeated voice commands,
-announcements, alarm dismissal, ring indicators, Bluetooth restoration,
-playback, update messages and live provider sessions.
+Volume returned from 75% to 64% on both boots. Check the volume after
+updating. One speech readiness check failed during a test voice switch;
+subsequent checks passed. The full automated UI suite timed out.
+
+**Not tested on the final candidate:** Echo Dot 2nd Gen hardware, fresh
+installation, the web update from 0.14.7, rollback and recovery, repeat
+installation, settings restore, dashboard interaction, translated update
+messages, wake-word and listening quality, Home Assistant, alarms and ring
+indicators, Bluetooth reconnection, sustained AirPlay and Sendspin playback,
+and live provider sessions. The experimental Radar microphone profile was off.
+The maintainer accepted these gaps for this release.
