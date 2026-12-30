@@ -2113,6 +2113,16 @@ fi
   echo "ERROR: STT feature payload package is incomplete" >&2
   exit 1
 }
+# Public inputs pin the upstream graph. Platform masks missing history at
+# package time. Verify the delivered graph even when adopting a cached payload.
+stt_decoder_expected=c03d093958235e695c65ca330f45567cd927ba224df11857f93e996be9cea291
+stt_decoder_path=usr/local/share/libreecho/stt/decoder-epoch-99-avg-1.int8.onnx
+stt_decoder_actual="$(unsquashfs -processors 1 -cat "$STT_PAYLOAD" "$stt_decoder_path" | sha256sum | cut -d' ' -f1)"
+if [[ "$stt_decoder_actual" != "$stt_decoder_expected" ]]; then
+  echo "ERROR: packaged STT decoder does not match the corrected Zipformer graph" >&2
+  exit 1
+fi
+echo "stt_decoder_sha256=$stt_decoder_actual"
 stt_payload_sha="$(sha256sum "$STT_PAYLOAD" | awk '{print $1}')"
 stt_payload_size="$(stat -c %s "$STT_PAYLOAD")"
 stt_feature_manifest_sha="$(sha256sum "$STT_FEATURE_MANIFEST" | awk '{print $1}')"
@@ -2303,6 +2313,29 @@ TARGET=$1
 # The legacy CURRENT is Radar-only; Biscuit never replaces Radar discovery.
 [[ "$TARGET" == radar_puffin ]] || publish_current=0
 export LIBREECHO_TARGET="$TARGET"
+# Opt in only for the coordinated Radar PR or the 0.14.8 signed Radar
+# sandbox. Published dev builds also use the dev channel and local signing.
+export LIBREECHO_VOICE_FRONT_END=off
+if [[ "$TARGET" == radar_puffin && "$UPDATE_CHANNEL" == dev &&
+      "${GITHUB_EVENT_NAME:-}" == pull_request &&
+      "${GITHUB_HEAD_REF:-}" == feature/voice456-all-product ]]; then
+  export LIBREECHO_VOICE_FRONT_END=radar-v1
+elif [[ "$TARGET" == radar_puffin && "$UPDATE_CHANNEL" == dev &&
+        "${GITHUB_EVENT_NAME:-}" == workflow_dispatch &&
+        "${GITHUB_REF:-}" == refs/heads/release/0.14.8 &&
+        "${OTA_SIGNING_MODE:-}" == local ]]; then
+  profile="$(python3 -I -B - "$GITHUB_EVENT_PATH" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as event:
+    inputs = json.load(event)["inputs"]
+required = {"build_purpose": "sandbox", "sandbox_signing": "signed",
+            "targets": "radar_puffin", "ssh_enabled": "disabled"}
+print("radar-v1" if required.items() <= inputs.items() else "off")
+PY
+)"
+  export LIBREECHO_VOICE_FRONT_END="$profile"
+fi
+echo "voice_front_end=$LIBREECHO_VOICE_FRONT_END"
 target_values="$(python3 -B "$PIPELINE/ci/validate-targets.py" --targets "$TARGET" --shell)"
 eval "$target_values"
 run_id="$SHARED_RUN_ID"
@@ -2352,6 +2385,12 @@ python3 -B "$BUILDER" "${TARGET_TOOL_ARGS[@]}" \
   --ramdisk-output "$RUN/boot.ramdisk.cpio.xz" \
   --manifest "$RUN/manifest.json" | tee "$RUN/build.log"
 
+python3 -B - "$RUN/manifest.json" "$LIBREECHO_VOICE_FRONT_END" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    if json.load(stream).get("voice_front_end", "off") != sys.argv[2]:
+        raise SystemExit("ERROR: packaged voice front-end profile mismatch")
+PY
 bootsha="$(sha256sum "$RUN/boot.img" | awk '{print $1}')"
 echo "=== independent image verification ==="
 platform_args "$VERIFIER"

@@ -3,6 +3,22 @@
 Security advisories are listed separately in
 [SECURITY-ADVISORIES.md](SECURITY-ADVISORIES.md).
 
+## radar-puffin-v0.14.8
+
+See [the 0.14.8 release note](release/radar-puffin-v0.14.8.md). Updates installer
+sizing on larger devices, feature recovery after rollback, local speech
+recognition, Piper playback and alarm dismissal feedback. The Overview now keeps hardware readings separate
+from their bars, and the header shows available updates.
+
+## radar-puffin-v0.14.7
+
+See [the 0.14.7 release note](release/radar-puffin-v0.14.7.md). Fixes updates
+that left a device on the old slot, Home Assistant 2026.12 voice going silent,
+Sendspin going silent, quiet alarms, clipped short sounds, Bluetooth video sync
+and Windows pairing, AirPlay dropouts and several network problems; adds the
+Echo Wall Clock over Bluetooth, a media duck level, a directional listening
+ring, the Aurora idle light and the device name in the control centre.
+
 ## radar-puffin-v0.14.6
 
 See [the 0.14.6 release note](release/radar-puffin-v0.14.6.md). Adds a

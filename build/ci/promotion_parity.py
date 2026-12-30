@@ -51,9 +51,19 @@ CHANNEL_PATHS = frozenset({
     'etc/libreecho/ota-source.conf',
 })
 # Product changes allowed between the validated dev build and the stable
-# build: they do not reach the image.
+# build: they do not reach the image.  The parity gate itself is listed because
+# it only runs in CI and always runs from the stable commit, so allowing a fix
+# to it gives no new way past it.
 PRODUCT_DOC_PATHS = ('release/*.md', 'CHANGELOG.md', 'docs/*', 'README.md',
-                     'SECURITY-ADVISORIES.md')
+                     'SECURITY-ADVISORIES.md', 'build/ci/promotion_parity.py',
+                     'build/tests/test_promotion_parity.py')
+# Platform build_recovery_image.py (issue #441) names each boot image with a
+# digest of its kernel, DTB and ramdisk, stored in the ramdisk and in a footer
+# at the end of the image.  It changes whenever a channel file changes, so it
+# is not compared directly: each image's copy must match its own footer, and
+# everything the digest covers is compared above.
+BOOT_IMAGE_ID_PATH = 'etc/libreecho/boot-image-id'
+BOOT_ID_FOOTER = re.compile(rb'LIBREECHO_BOOT_ID=([0-9a-f]{64})\n\0*')
 FEATURE_FIELDS = ('asset', 'sha256', 'size', 'manifest_asset', 'manifest_sha256',
                   'manifest_size', 'daemon_path', 'daemon_sha256')
 # Android boot header v0: the sizes follow from the compared payloads and the
@@ -121,6 +131,28 @@ def cpio_entries(ramdisk):
         entries[name] = (mode, uid, gid, nlink, hashlib.sha256(body).hexdigest())
 
 
+def boot_image_id_problems(data, label):
+    """The ramdisk's boot-image-id must equal the image's footer id."""
+    footer = BOOT_ID_FOOTER.fullmatch(data[-512:])
+    if footer is None:
+        return [f'{label} boot image has no boot image id footer']
+    raw = lzma.decompress(boot_parts(data)['ramdisk'], format=lzma.FORMAT_XZ)
+    off = 0
+    while raw[off:off + 6] == b'070701':
+        fields = [int(raw[off + 6 + i * 8:off + 14 + i * 8], 16) for i in range(13)]
+        filesize, namesize = fields[6], fields[11]
+        name = raw[off + 110:off + 110 + namesize - 1].decode('utf-8', 'surrogateescape')
+        data_start = (off + 110 + namesize + 3) & ~3
+        if re.sub(r'^\./', '', name) == BOOT_IMAGE_ID_PATH:
+            if raw[data_start:data_start + filesize] != footer.group(1) + b'\n':
+                return [f'{label} boot image id does not match its footer']
+            return []
+        if name == 'TRAILER!!!':
+            break
+        off = (data_start + filesize + 3) & ~3
+    return [f'{label} ramdisk has no {BOOT_IMAGE_ID_PATH}']
+
+
 def compare_boot(dev, stable):
     a, b = boot_parts(dev), boot_parts(stable)
     problems = [f'boot {part} differs from the validated dev build'
@@ -130,7 +162,11 @@ def compare_boot(dev, stable):
     for name in sorted(set(ea) | set(eb)):
         if ea.get(name) == eb.get(name):
             continue
-        if name in CHANNEL_PATHS and name in ea and name in eb:
+        if name == BOOT_IMAGE_ID_PATH and name in ea and name in eb:
+            problems += boot_image_id_problems(dev, 'dev')
+            problems += boot_image_id_problems(stable, 'stable')
+            channel.append(name)
+        elif name in CHANNEL_PATHS and name in ea and name in eb:
             channel.append(name)
         elif name not in ea:
             problems.append(f'ramdisk adds {name}')

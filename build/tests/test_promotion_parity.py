@@ -30,7 +30,8 @@ def newc(files):
     return bytes(out)
 
 
-def boot(kernel=b'K' * 5000, files=None, cmdline=b'console=ttyS0', boot_id=b'\x11' * 20):
+def boot(kernel=b'K' * 5000, files=None, cmdline=b'console=ttyS0', boot_id=b'\x11' * 20,
+         image_id=None, footer_id=None):
     files = {'init': b'#!/bin/sh\n', 'sbin/adbd': b'adbd-dev',
              'etc/libreecho/update-channel': b'dev\n', **(files or {})}
     ramdisk = lzma.compress(newc(files), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32)
@@ -44,7 +45,16 @@ def boot(kernel=b'K' * 5000, files=None, cmdline=b'console=ttyS0', boot_id=b'\x1
     def pad(b):
         return b + bytes(-len(b) % PAGE)
 
-    return bytes(header) + pad(kernel) + pad(ramdisk)
+    image = bytes(header) + pad(kernel) + pad(ramdisk)
+    footer_id = footer_id if footer_id is not None else image_id
+    if footer_id is not None:
+        image += (b'LIBREECHO_BOOT_ID=' + footer_id + b'\n').ljust(512, b'\0')
+    return image
+
+
+def id_boot(image_id, footer_id=None, **kw):
+    files = {'etc/libreecho/boot-image-id': image_id + b'\n', **kw.pop('files', {})}
+    return boot(files=files, image_id=image_id, footer_id=footer_id, **kw)
 
 
 def feature(fid, sha='a' * 64, daemon='d' * 64):
@@ -80,6 +90,30 @@ class BootParityTests(unittest.TestCase):
         problems, _ = pp.compare_boot(boot(), boot(files={'etc/libreecho/adb-transport': b'x'}))
         self.assertEqual(problems, ['ramdisk adds etc/libreecho/adb-transport'])
 
+    def test_boot_image_id_follows_the_channel_files(self):
+        dev = id_boot(b'a' * 64)
+        stable = id_boot(b'b' * 64, files={'sbin/adbd': b'adbd-stable'})
+        problems, channel = pp.compare_boot(dev, stable)
+        self.assertEqual(problems, [])
+        self.assertEqual(channel, ['etc/libreecho/boot-image-id', 'sbin/adbd'])
+
+    def test_boot_image_id_must_match_its_footer(self):
+        problems, _ = pp.compare_boot(id_boot(b'a' * 64),
+                                      id_boot(b'b' * 64, footer_id=b'c' * 64))
+        self.assertEqual(problems, ['stable boot image id does not match its footer'])
+        problems, _ = pp.compare_boot(id_boot(b'a' * 64, footer_id=b'c' * 64),
+                                      id_boot(b'b' * 64))
+        self.assertEqual(problems, ['dev boot image id does not match its footer'])
+
+    def test_boot_image_id_needs_a_footer(self):
+        stable = boot(files={'etc/libreecho/boot-image-id': b'b' * 64 + b'\n'})
+        problems, _ = pp.compare_boot(id_boot(b'a' * 64), stable)
+        self.assertEqual(problems, ['stable boot image has no boot image id footer'])
+
+    def test_boot_image_id_may_not_appear_or_vanish(self):
+        problems, _ = pp.compare_boot(boot(), id_boot(b'b' * 64))
+        self.assertEqual(problems, ['ramdisk adds etc/libreecho/boot-image-id'])
+
     def test_rejects_non_boot_image(self):
         with self.assertRaises(pp.ParityError):
             pp.compare_boot(b'\0' * 4096, boot())
@@ -107,6 +141,12 @@ class ProductDiffTests(unittest.TestCase):
     def test_release_notes_and_docs_are_allowed(self):
         self.assertEqual(pp.product_diff_is_docs('a', 'b', [
             'release/radar-puffin-v0.14.3.md', 'CHANGELOG.md', 'docs/RELEASING.md']), [])
+
+    def test_parity_gate_fix_is_allowed(self):
+        self.assertEqual(pp.product_diff_is_docs('a', 'b', [
+            'build/ci/promotion_parity.py', 'build/tests/test_promotion_parity.py']), [])
+        self.assertEqual(pp.product_diff_is_docs('a', 'b', ['build/ci/fetch-ota-base.py']),
+                         ['build/ci/fetch-ota-base.py'])
 
     def test_build_changes_are_not(self):
         self.assertEqual(pp.product_diff_is_docs('a', 'b', ['CHANGELOG.md', 'build/build.sh']),

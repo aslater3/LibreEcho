@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).parents[2]
 from importlib.util import module_from_spec, spec_from_file_location
@@ -73,6 +75,43 @@ class PublicInputTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.fetch({"name":"private","url":"","sha256":"","redistribution":"blocked-private","kind":"model","license":""}, Path("/tmp/nope"))
 
+    def test_offline_cache_miss_preserves_exception_without_network_or_mirrors(self):
+        record = {
+            "name": "sendspin-sdk", "redistribution": "cleared",
+            "url": "https://example.invalid/source.tar.gz",
+            "mirror_urls": ["https://mirror.invalid/source.tar.gz"],
+            "sha256": "c" * 64,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            destination = root / "source.tar.gz"
+            with mock.patch.object(module, "download_to") as download:
+                with self.assertRaisesRegex(
+                    FileNotFoundError, "no cached archive embeds commit"
+                ):
+                    module.fetch(record, destination, archive_dir=root, commit="a" * 40)
+            download.assert_not_called()
+            self.assertFalse(destination.exists())
+            self.assertFalse(destination.with_name(destination.name + ".part").exists())
+
+    def test_online_fetch_still_retries_mirrors_after_missing_file(self):
+        record = {
+            "name": "source", "redistribution": "cleared",
+            "url": "https://example.invalid/source.tar.gz",
+            "mirror_urls": ["https://mirror.invalid/source.tar.gz"],
+            "sha256": "c" * 64,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            destination = Path(tmp) / "source.tar.gz"
+            with mock.patch.object(
+                module, "download_verified", side_effect=[FileNotFoundError("transport"), None]
+            ) as verify:
+                self.assertEqual(module.fetch(record, destination), destination)
+            self.assertEqual(
+                [call.args[0] for call in verify.call_args_list],
+                [record["url"], *record["mirror_urls"]],
+            )
+
     def test_inventory_entrypoint_fails_closed_when_blocked(self):
         data = module.load(ROOT / "build/inputs/public-inputs.json")
         self.assertEqual(data["status"], "partially-cleared")
@@ -123,6 +162,95 @@ class PublicInputTests(unittest.TestCase):
             }]}))
             with self.assertRaises(ValueError):
                 module.load(path)
+
+
+    def test_onnxruntime_declares_a_mirror_with_the_same_pinned_commit(self):
+        data = module.load(ROOT / "build/inputs/public-inputs.json")
+        record = next(item for item in data["inputs"]
+                      if item["name"] == "onnxruntime-source")
+        self.assertEqual(record["mirror_urls"],
+                         ["https://github.com/intel/onnxruntime.git"])
+        self.assertRegex(record["commit"], r"^[0-9a-f]{40}$")
+
+    def test_source_git_clone_falls_back_to_a_mirror(self):
+        record = {
+            "name": "x", "url": "https://primary.invalid/x.git",
+            "mirror_urls": ["https://mirror.invalid/x.git"],
+            "commit": "a" * 40,
+        }
+        clones = []
+
+        def fake_run(command, check):
+            if command[1] != "clone":
+                return
+            clones.append(command[4])
+            if command[4] == record["url"]:
+                raise subprocess.CalledProcessError(128, command)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(module.subprocess, "run", side_effect=fake_run):
+                module.clone_pinned_source(record, Path(tmp) / "x")
+        self.assertEqual(clones, [record["url"], record["mirror_urls"][0]])
+
+    def test_source_git_record_rejects_a_non_https_mirror(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "inputs.json"
+            path.write_text(json.dumps({"schema": module.SCHEMA, "inputs": [{
+                "name": "x", "url": "https://example.invalid/x.git",
+                "mirror_urls": ["http://example.invalid/x.git"],
+                "commit": "a" * 40, "sha256": "", "kind": "source-git",
+                "license": "MIT", "redistribution": "source-git-pinned",
+            }]}))
+            with self.assertRaises(ValueError):
+                module.load(path)
+
+    def test_busybox_declares_a_byte_identical_mirror(self):
+        data = module.load(ROOT / "build/inputs/public-inputs.json")
+        record = next(item for item in data["inputs"] if item["name"] == "busybox")
+        self.assertEqual(record["mirror_urls"],
+                         ["https://sources.buildroot.net/busybox/busybox-1.37.0.tar.bz2"])
+
+    def test_archive_fetch_falls_back_to_a_mirror_with_the_same_digest(self):
+        payload = b"archive bytes"
+        import hashlib
+        record = {
+            "name": "x", "url": "https://primary.invalid/x.tar.bz2",
+            "mirror_urls": ["https://wrong.invalid/x.tar.bz2",
+                            "https://mirror.invalid/x.tar.bz2"],
+            "sha256": hashlib.sha256(payload).hexdigest(),
+            "redistribution": "cleared",
+        }
+        tried = []
+
+        def fake_download(url, destination, *, timeout=None):
+            tried.append(url)
+            if url == record["url"]:
+                raise subprocess.CalledProcessError(28, ["curl", url])
+            destination.write_bytes(b"other bytes" if "wrong" in url else payload)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "x.tar.bz2"
+            with mock.patch.object(module, "download_to", side_effect=fake_download):
+                module.fetch(record, out)
+            self.assertEqual(out.read_bytes(), payload)
+        self.assertEqual(tried, [record["url"], *record["mirror_urls"]])
+
+    def test_archive_fetch_fails_when_no_url_serves_the_digest(self):
+        record = {
+            "name": "x", "url": "https://primary.invalid/x.tar.bz2",
+            "mirror_urls": ["https://mirror.invalid/x.tar.bz2"],
+            "sha256": "0" * 64, "redistribution": "cleared",
+        }
+
+        def fake_download(url, destination, *, timeout=None):
+            destination.write_bytes(b"not the pinned archive")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "x.tar.bz2"
+            with mock.patch.object(module, "download_to", side_effect=fake_download):
+                with self.assertRaises(ValueError):
+                    module.fetch(record, out)
+            self.assertFalse(out.exists())
 
 
 if __name__ == "__main__":
