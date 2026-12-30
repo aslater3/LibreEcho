@@ -13,10 +13,29 @@ with other Sendspin speakers, kept in time with each other.
 - LibreEcho 0.14.5 or later on an Echo (2nd generation) or Echo Dot. The
   player ships in the audio feature; the integration card says *Not
   installed in this image* when it is missing.
-- Music Assistant on the same local network as the speaker. Discovery uses
-  mDNS (`_sendspin._tcp`), so multicast must pass between them; Wi-Fi
-  "client isolation" or separate VLANs without an mDNS reflector stop it.
+- Music Assistant 2.10.7 or later (see *Music Assistant versions*) on the
+  same local network as the speaker. Discovery uses mDNS (`_sendspin._tcp`),
+  so multicast must pass between them; Wi-Fi "client isolation" or separate
+  VLANs without an mDNS reflector stop it.
 - The speaker accepts Sendspin connections on TCP port 8928.
+
+### Music Assistant versions
+
+The player of LibreEcho 0.15.0 was checked on a PC with the Sendspin server
+library (aiosendspin) that each version uses, not with Music Assistant itself:
+
+| Music Assistant | aiosendspin | Result |
+|---|---|---|
+| 2.10.0 to 2.10.6 | 9.1.1 | Does not pair, nor does it with LibreEcho 0.14.7 |
+| 2.10.7 | 10.2.0 | Works |
+| 2.10.8 to 2.10.13 | 10.2.1 | Works |
+| 2.10.14 to 2.10.16 | 11.0.0 | Works |
+| 2.11.0 to 2.11.3 | 14.0.0 | Works |
+
+aiosendspin 14.0.2 works too. *Works* means that the player pairs with a
+token, keeps a pairing made with LibreEcho 0.14.7, plays in time in a group of
+two, seeks, pauses and resumes, follows volume and mute, and can leave the
+group and rejoin it.
 
 ## Turn it on
 
@@ -38,7 +57,10 @@ with other Sendspin speakers, kept in time with each other.
 
 ## Pair it with Music Assistant
 
-The speaker only plays for a server it is paired with.
+The speaker only plays for a server it is paired with, unless you turn on
+**Play without pairing** on the Sendspin card. Any Music Assistant server on
+your network can then play to it. The switch is off by default, and paired
+servers work either way.
 
 1. On the Sendspin card press **Show pairing token**, then **Copy**. The
    token starts with `SP:`. Anyone who has it can pair a server with this
@@ -58,6 +80,15 @@ The speaker only plays for a server it is paired with.
   LibreEcho speaker corrects for its own output delay (including its speaker
   processing), so grouped speakers play together: an Echo (2nd generation)
   and an Echo Dot side by side measured within 0.05 ms of each other.
+- **Playback sync.** This setting on the Sendspin card decides how the speaker
+  closes small timing errors. It is there while the player runs, and a change
+  applies once playback stops and starts again.
+  - *Continuous (recommended)* stretches or shortens the music by a few
+    millionths, which closes even the smallest error.
+  - *Low CPU* leaves out or inserts single samples. It needs less computing
+    time, but leaves errors of up to about 0.03 ms.
+- **Stereo pair.** Update both speakers to the same LibreEcho version and choose
+  the same *Playback sync* on both.
 - **Starting.** Playback starts about 1.5 seconds after you press play,
   mostly while the speaker's amplifier powers up. A seek, or a resume within
   a few seconds of pausing, is quicker (about half a second) because the
@@ -140,7 +171,8 @@ Its pairing is kept; use **Forget paired servers** to remove it.
   *AirPlay 1 (RAOP)* (see *AirPlay from Music Assistant*).
 
 For developers: the REST endpoints are `GET /api/v1/sendspin`,
-`POST /api/v1/sendspin/pairing`, `POST /api/v1/sendspin/unpair` and
+`POST /api/v1/sendspin/pairing`, `POST /api/v1/sendspin/unpair`,
+`PUT /api/v1/sendspin/unpaired-access`, `PUT /api/v1/sendspin/soft-sync` and
 `PUT /api/v1/integrations/sendspin`
 (see the UI repository's `docs/API.md`); the design is in
 [`docs/architecture/sendspin.md`](../architecture/sendspin.md).
