@@ -553,3 +553,30 @@ Remove serial numbers, MAC addresses and account details.
 
 Stop and note the error message. Do not try a different partition or image. Ask
 for help with the release version, board revision, and error message.
+
+### Updates fail or **Internet** is not shown as reachable
+
+The **Internet** status on the **Network** page only tells you whether your
+gateway answered a ping. If your firewall blocks ping, the status can show
+**Not verified** (**Unavailable** in older releases) while the connection
+works.
+
+Check your firewall or VLAN rules and allow this traffic from the Echo:
+
+- ICMP echo (ping) to the gateway. If the gateway stops answering after it
+  worked earlier in the same boot, LibreEcho reconnects Wi-Fi, resets the
+  interface and may restart once. This can interrupt a download.
+- DNS to the servers shown on the **Network** page. This is often the gateway
+  itself, so a rule that blocks the gateway can also block DNS.
+- Outbound HTTPS (TCP 443), to download updates.
+- Outbound NTP (UDP 123), to keep the clock correct. HTTPS needs a correct
+  clock.
+
+Then open **System** and select **Check for updates**. If it still fails,
+**Check result** shows the cause:
+
+| Check result | Older releases show | What to check |
+|---|---|---|
+| DNS lookup failed | `download_dns` | DNS is blocked or the DNS server is wrong |
+| Could not connect to the update server | `download_connect` | Outbound HTTPS is blocked |
+| Connection timed out | `download_timeout` | Traffic is dropped, or the connection is very slow |
