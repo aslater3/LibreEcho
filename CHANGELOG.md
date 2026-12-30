@@ -3,6 +3,12 @@
 Security advisories are listed separately in
 [SECURITY-ADVISORIES.md](SECURITY-ADVISORIES.md).
 
+## radar-puffin-v0.14.9
+
+See [the 0.14.9 release note](release/radar-puffin-v0.14.9.md). Fixes Sendspin
+seeking and direct radio redirects, improves update check errors and adds an
+optional Bluetooth pairing shortcut.
+
 ## radar-puffin-v0.14.8
 
 See [the 0.14.8 release note](release/radar-puffin-v0.14.8.md). Updates installer
