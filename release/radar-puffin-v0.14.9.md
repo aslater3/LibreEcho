@@ -16,6 +16,18 @@ It replaces [0.14.8](https://github.com/aslater3/LibreEcho/releases/tag/radar-pu
 - When a software update check fails, the control centre shows the reason
   if the updater has one for this attempt (LibreEcho-Platform #277).
 
+## Control centre
+
+- When Wi-Fi is connected but the gateway does not answer a ping, the
+  Internet status now says **Not verified** rather than **Unavailable**.
+  Update checks distinguish DNS failures, connection failures and timeouts.
+  See the [firewall troubleshooting guide](https://github.com/aslater3/LibreEcho/blob/release/0.14.9/docs/install/README.md#updates-fail-or-internet-is-not-shown-as-reachable).
+- The GitHub link stays inside the sidebar on narrower screens. A divider
+  separates the scrolling menu from the footer.
+
+Thanks to @f-fritz for these fixes and the guide (LibreEcho-UI #673, #674
+and LibreEcho #499).
+
 ## Optional Bluetooth shortcut
 
 The only new feature in this patch is experimental and off by default.
