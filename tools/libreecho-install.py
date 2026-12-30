@@ -1193,6 +1193,29 @@ def _write_userdata_sparse(raw: Path, sparse: Path, expected_bytes: int, metadat
 USERDATA_EXT4_DISABLED_FEATURES = ("^64bit", "^metadata_csum", "^metadata_csum_seed")
 USERDATA_EXT4_OPTIONAL_DISABLES = ("^orphan_file",)
 USERDATA_FEATURE_PROBE_BYTES = 16 * 1024 * 1024
+# mke2fs default geometry scales with filesystem size, and every block it
+# allocates (journal, inode tables, reserved GDT) is programmed by LK, which is
+# capped at the 64 MiB budget above. The reviewed 1.09-1.33 GB layouts allocate
+# ~50-54 MiB with defaults and keep them unchanged. A larger userdata, such as a
+# Radar unit with a larger eMMC (0x137ffbe00 bytes, 152 MiB with defaults),
+# gets a size-independent geometry matching a stock Radar filesystem: a 32 MiB
+# journal and ~80k inodes, without the offline-resize GDT reservation that
+# nothing on the device uses. That allocates ~53 MiB at every size up to
+# USERDATA_MAX_BYTES.
+USERDATA_DEFAULT_GEOMETRY_MAX_BYTES = 2 * 1024 * 1024 * 1024
+USERDATA_LARGE_JOURNAL_MIB = 32
+USERDATA_LARGE_INODES = 81920
+
+
+def _userdata_mke2fs_argv(mke2fs: Path, features: str, size: int, raw: Path) -> list[str]:
+    """Return the userdata mke2fs command, bounding metadata on large partitions."""
+    geometry: list[str] = []
+    if size > USERDATA_DEFAULT_GEOMETRY_MAX_BYTES:
+        features += ",^resize_inode"
+        geometry = ["-J", f"size={USERDATA_LARGE_JOURNAL_MIB}", "-N", str(USERDATA_LARGE_INODES)]
+    return [str(mke2fs), "-F", "-t", "ext4", "-b", "4096", "-L", "LIBREECHO_DATA",
+            "-m", "0", "-O", features, *geometry,
+            "-E", "lazy_itable_init=0,lazy_journal_init=0", str(raw)]
 
 
 def _userdata_ext4_features(mke2fs: Path, scratch: Path, timeout: float) -> str:
@@ -1248,12 +1271,7 @@ def format_userdata_in_fastboot(fastboot_bin: str, serial: str, timeout: float) 
         features = _userdata_ext4_features(mke2fs, root, 60)
         with raw.open("wb") as stream:
             stream.truncate(size)
-        _run_command(
-            [str(mke2fs), "-F", "-t", "ext4", "-b", "4096", "-L", "LIBREECHO_DATA",
-             "-m", "0", "-O", features,
-             "-E", "lazy_itable_init=0,lazy_journal_init=0", str(raw)],
-            max(timeout, 300),
-        )
+        _run_command(_userdata_mke2fs_argv(mke2fs, features, size, raw), max(timeout, 300))
         # env affects only this child process, not the caller's global locale.
         metadata = _run_command(
             ["env", "LC_ALL=C", str(dumpe2fs), str(raw)], max(timeout, 300)
