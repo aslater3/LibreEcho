@@ -8,6 +8,9 @@ It replaces [0.14.8](https://github.com/aslater3/LibreEcho/releases/tag/radar-pu
 - Seeking in Sendspin no longer restarts the speaker output when a seek
   cancels audio already queued for playback. Thanks to @bdgraue for the
   fix and regression tests (LibreEcho-Platform #391, LibreEcho #492).
+- Sendspin now waits two seconds instead of ten between clock checks to
+  help paired speakers stay in sync. Thanks to @bdgraue for measuring the
+  drift (#493). The disconnect timeout stays at 60 seconds.
 - Internet radio follows up to three redirects for direct streams, so a
   station can move its stream without requiring a new saved address (#494).
 - When a software update check fails, the control centre shows the reason
@@ -21,7 +24,7 @@ in button settings. Existing assignments do not change (#459).
 
 ## Known limitations
 
-The Sendspin change concerns seeking, not unrelated dropouts. Manual OTA
+These changes do not address unrelated Sendspin dropouts. Manual OTA
 upload still requires companion files. Use the online updater.
 
 ## Upgrading
