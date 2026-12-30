@@ -1,11 +1,11 @@
 # Sendspin integration architecture (LibreEcho ARM32)
 
-Status: **design contract — not production-ready.** This document freezes the
+Status: **design contract, not production evidence.** This document freezes the
 input identity, the host source closure, the ownership boundary, and the
-`LE_AUDIO_SINK/1` sink protocol for the Sendspin integration. It authorizes no
-build, image, or hardware claim. Every pin below is an immutable commit or a
-SHA-256-verified archive; nothing here is fetched from a moving tag at build or
-runtime.
+`LE_AUDIO_SINK/1` sink protocol for the Sendspin integration, which ships since
+LibreEcho 0.14.5. It authorizes no build, image, or hardware claim. Every pin
+below is an immutable commit or a SHA-256-verified archive; nothing here is
+fetched from a moving tag at build or runtime.
 
 ## 1. Frozen upstream identity
 
@@ -16,36 +16,48 @@ together, in one coordinated change — they must never disagree.
 
 | Role | Repository | Frozen ref (commit) | Archive SHA-256 |
 | --- | --- | --- | --- |
-| Protocol spec (RC1) | `Sendspin/spec` | `671a34d408581fc25ea56b3528a4a3f13e3be901` | `f0890562729069498cc5da57b63d1eea5f24cd661dc6dfc0c168614a216ffd3e` |
-| C++ SDK (RC1) | `Sendspin/sendspin-cpp` (`encryption-support-rc1`) | `8cdd4b38d029f3ef754756d494e0b53c42b81d75` | `2749ee07e4974f3879297af12d651349df33f46125a100cc935bf6966ed8af45` |
-| Server conformance oracle | `Sendspin/aiosendspin` | `83209af414e1950dbbd0ebf60a9c0567b2c5f0c8` | `805dc716dc6bb80115040c476610342f27b68b44462bbcc0dd2713c2e98fba15` |
+| Protocol spec (1.0.0-rc2) | `Sendspin/spec` | `daf681a5ead313cde11ade933cbab71b1bc25b46` | `be5691660e8f5f9fb69ac02dc59a1f7345b5cc4ca0a7e50a04d5f16a0671a5a3` |
+| C++ SDK | `Sendspin/sendspin-cpp` (`main`) | `c54293b2a069764f95c891d8bd13176f824b1c48` | `b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88` |
+| Server conformance oracle (14.0.0) | `Sendspin/aiosendspin` | `76d2bddae4c6487fbb2a301d7a52d75acfbd50cc` | `f1f28a6111b5d1091ba1ca84f43999d7feb99b27f7ca981852a62366a3dbe2c9` |
 
-The C++ SDK is taken from the **RC1 branch** (`encryption-support-rc1`), never
-from `main`. `main` carries the legacy `client/hello` handshake and is **not**
-substituted: the integration depends on the RC1 encrypted handshake and pairing
-surface (Noise `KKpsk2`, `ChaChaPoly20-Poly1305`, CPACE-X25519 pairing).
+The C++ SDK is a commit of its `main` branch. Encryption is mandatory there, and
+the integration depends on that handshake and pairing surface (Noise `KKpsk2`,
+`ChaChaPoly20-Poly1305`, CPACE-X25519 pairing).
+
+The SDK names no spec version. The frozen spec is the latest tagged one whose
+sections the SDK's sources cite under their current titles.
 
 ## 2. Host source closure and offline staging
 
 The host build closure is the C++ SDK plus its transitive host dependencies. The
-list below is the entire closure; Opus and the unused roles are excluded, and
-the ESP-IDF-only `esp_websocket_client` is not a host dependency.
+list below is the entire closure; Opus and the unused roles, the audio source
+role (`SENDSPIN_ENABLE_SOURCE=OFF`) among them, are excluded, and the
+ESP-IDF-only `esp_websocket_client` is not a host dependency.
 
 | Dependency | Repository | Commit | Archive SHA-256 | In closure |
 | --- | --- | --- | --- | --- |
-| ArduinoJson | `bblanchon/ArduinoJson` | `32520135092970120a5ac165cf45f48e658c421d` | `9e48d9b1c690eed365e95a690c76f917af104eb74ffe3916568351dc78d45b2e` | yes |
-| IXWebSocket | `machinezone/IXWebSocket` | `c5a02f1066fb0fde48f80f51178429a27f689a39` | `ef272693e67daef33275daa8d3685f48e8fe4dbe098338750f9dad3013016d96` | yes (`USE_TLS=OFF`, `USE_ZLIB=OFF`) |
-| micro-flac | `esphome-libs/micro-flac` | `9f8bfe5c9ee46cea175084b49ae8ac95545705b5` | `bab7a0adc5a5a016d32bcb7cb17f38477f2397d4ef2d6f6de2dfecb990388bb7` | yes |
-| micro-ogg-demuxer | `esphome-libs/micro-ogg-demuxer` | `865ad9d831e7dc76bb9c142607bae33fc75648e7` | `bb81cc1b64d1d888e5d5c93d12d07629887d1a197ab699e196fc37698e9f47bd` | yes (micro-flac submodule `lib/micro-ogg-demuxer`) |
-| noise-c | `esphome-libs/noise-c` | `a1e08809a1b8f65cd91765ba7d68a6d00648ad61` | `0bfe220508f412c3944a9fe1ed38b741940a5bbcb001cd751f79fb0ee6ec63a8` | yes (crypto/pairing, pure-C reference backend) |
-| micro-opus / libopus | `esphome-libs/micro-opus` | (v0.3.5, excluded) | — | **no — `SENDSPIN_ENABLE_OPUS=OFF`** |
+| ArduinoJson | `bblanchon/ArduinoJson` | `77771d3c07668e01d8f52acb03910c1110bb373f` | `a67972572d05c8a3148449cb99e0968eda671c04da1c643b429f04cbb4b644ed` | yes |
+| IXWebSocket | `machinezone/IXWebSocket` | `3d9c87b546f2eb9ac42f4f5d213ea0f191181fe7` | `40f9f7a95505427aa45352119c39cb407c15a2474ac2ee778d414a89887d3ff7` | yes (`USE_TLS=OFF`, `USE_ZLIB=OFF`) |
+| micro-flac | `esphome-libs/micro-flac` | `1f105abac80a9d49b235effe9c1c9d8a0c1fcba5` | `cff087ce5c6176f8c47a5e285dec1d797f4fde84f934d3f0cabb308513fb5b7d` | yes |
+| micro-ogg-demuxer | `esphome-libs/micro-ogg-demuxer` | `a7c095a33921fbc6126df7d7e6cdc3aeb8f9975d` | `f97af2a5580ff7a2f0488edb174652b81f82ddf280a4f2f6f0de143f60919058` | yes (micro-flac submodule `lib/micro-ogg-demuxer`) |
+| noise-c | `esphome-libs/noise-c` | `e6c00142f34ce52d32ef24b9128410729c21a8fb` | `e81cd546b12a6e4c478ce1a151bae96e6a29c207b7c553447cc6f5a5a25d7ced` | yes (crypto/pairing, pure-C reference backend) |
+| micro-opus / libopus | `esphome-libs/micro-opus` | (v0.6.2, excluded) | — | **no — `SENDSPIN_ENABLE_OPUS=OFF`** |
 
 `noise-c` is built with the pure-C reference backend (`NOISE_USE_REFERENCE_BACKEND=1`,
 `NOISE_USE_AES=0`, `NOISE_USE_LIBSODIUM=0`, OS RNG), so no libsodium/OpenSSL is
 required on the target. `micro-opus` and its `lib/opus` submodule are excluded
-by policy when freezing PCM-only (see §6) — a scope exclusion only, with no
+by policy when freezing the formats (see §6) — a scope exclusion only, with no
 licensing or patent conclusion asserted; the loader rejects any staged
 `sendspin-*opus*` record.
+
+**Licenses.** The SDK, micro-flac and micro-ogg-demuxer are Apache-2.0,
+ArduinoJson and noise-c MIT, IXWebSocket BSD-3-Clause. Some of their source files
+carry other authors' notices, all permissive: IXWebSocket embeds MIT, BSD-3-Clause
+and zlib licensed code, noise-c an MIT licensed X25519 (Cryptography Research) and
+Poly1305 code its authors offer as MIT or public domain. micro-flac is based on
+Project Nayuki's FLAC decoder (MIT) but does not carry its notice, so
+LibreEcho-Platform keeps the text. The player build (`build_sendspind.sh`) ships
+each dependency's license text together with those notices.
 
 **Offline staging.** The product build stages every source above with
 `build/ci/fetch-public-deps.py`, which downloads each committed archive and
@@ -71,30 +83,28 @@ matched the bytes actually staged.
 
 ### Target and runtime closure
 
-The intended Sendspin companion target is the same dynamic glibc ARMHF pattern as
-the AirPlay 2 companion: a C++20 process dynamically linked against the device
-glibc runtime and shipped with an audited loader/library closure — **not** a
-static link. Three separate things must not be conflated:
+The player is a C++20 process, linked fully static like the core daemons. Only the
+adapter fixture, which proves the toolchain and the SDK, follows the dynamic glibc
+ARMHF pattern of the AirPlay 2 companion. Three separate things must not be
+conflated:
 
 **Fixture-verified runtime closure (observed and enforced).** The LibreEcho
-adapter fixture that links the pinned RC1 SDK has been cross-built for armhf and
-its ELF audited. Its dynamic closure is the interpreter
-`/lib/ld-linux-armhf.so.3` plus `libm.so.6` and `libc.so.6`; the C++ runtime
-(`libstdc++.so.6`, `libgcc_s.so.1`) is bound **statically**, so it is *not* a
-dynamic dependency. The highest required `GLIBC_*` symbol version is 2.38, within
-the reviewed runtime bound of 2.39. The Platform source lock records this as
-`runtime_requirements.needed`, and both the build (`build_sendspin.sh
---elf-closure`, which writes an `elf-closure.json` receipt) and
-`test_sdk_build.py` fail closed if a later build's `NEEDED` set or interpreter
-diverges from the lock.
+adapter fixture was cross-built for armhf and its ELF audited. Its dynamic
+closure is the interpreter `/lib/ld-linux-armhf.so.3` plus `libm.so.6` and
+`libc.so.6`; the C++ runtime (`libstdc++.so.6`, `libgcc_s.so.1`) is bound
+**statically**, so it is *not* a dynamic dependency. The highest required
+`GLIBC_*` symbol version is 2.38, within the reviewed runtime bound of 2.39. The
+Platform source lock records this as `runtime_requirements.needed`, and both the
+build (`build_sendspin.sh --elf-closure`, which writes an `elf-closure.json`
+receipt) and `test_sdk_build.py` fail closed if a later build's `NEEDED` set or
+interpreter diverges from the lock.
 
-**Future daemon requirement (unknown).** The production companion daemon has not
-been built. If it links the C++ runtime dynamically it would add
-`libstdc++.so.6`/`libgcc_s.so.1`, which are outside the reviewed mdns runtime
-closure unless they are bound statically as the fixture is. Its exact closure is
-therefore **not** claimed; a daemon cross-build must pin and enforce it before any
-production claim. The lock records this explicitly as
-`runtime_requirements.future_daemon`.
+**Player closure (empty, enforced).** The player `libreecho-sendspind` has glibc,
+`libstdc++` and `libgcc` bound in, so it needs no loader and no shared library
+from the payload or the core image. `build_sendspind.sh` fails closed on a non-ARM
+or non-`EXEC` ELF, a `PT_INTERP` program header or any `DT_NEEDED` entry. The lock
+records this as `runtime_requirements.future_daemon`, a name from before the
+player was built.
 
 **Compile-input provenance (package identities pinned; consumer still open).**
 Compilation headers and objects come from a *host-local* compile sysroot (an
@@ -136,22 +146,33 @@ independence is claimed.
 
 ### Patch inventory
 
-The Sendspin closure carries **two ordered** reviewed patches, owned by
-LibreEcho-Platform and applied in list order (0001, 0002, 0003) to the pinned SDK
-archive before the SDK tree is staged. They are declared identically in the
-Platform source lock (`tools/mt8163-arm32/sendspin/SOURCE.lock`,
+The Sendspin closure carries **eleven ordered** reviewed patches, owned by
+LibreEcho-Platform and applied in list order (0001, 0002, 0003, 0008, 0004, 0009, 0005,
+0006, 0007, 0010, 0011) to the pinned SDK archive before the SDK tree is staged. They are
+declared identically in the Platform source lock (`tools/mt8163-arm32/sendspin/SOURCE.lock`,
 `patch_inventory.applied`), in this contract, and in the Product inventory
 (`build/inputs/public-inputs.json`, the mirrored top-level `patch_inventory`
 block). The three must never diverge: they carry the same files, SHA-256
 digests, targets, pristine-archive anchors, and order. Each patch diffs the tree
 its predecessors already patched (`0002` the `0001` tree, `0003` the
-`0001`+`0002` tree).
+`0001`+`0002` tree, `0008` the tree all three patched, `0004` the tree all four
+patched, `0009` that of all five, `0005` that of all six, `0006` that
+of all seven, `0007` that of all eight, `0010` that of all nine, `0011` that
+of all ten).
 
 | Order | Patch | SHA-256 | Target | Pristine archive anchor |
 | --- | --- | --- | --- | --- |
-| 1 | `0001-stream-end-reason.patch` | `d9273acc1e014ddc1550b5791a41d8ad360b9639b9f8059c3c6cb4f38ebe7090` | `identity::sdk` (`sendspin-sdk`) | `2749ee07e4974f3879297af12d651349df33f46125a100cc935bf6966ed8af45` |
-| 2 | `0002-stream-clear-boundary.patch` | `b01f3088e52e779070de4f1ef5191aad1c1e9501e320fb25746b1e244c59007b` | `identity::sdk` (`sendspin-sdk`) | `2749ee07e4974f3879297af12d651349df33f46125a100cc935bf6966ed8af45` |
-| 3 | `0003-runtime-required-lead.patch` | `524c658f0c30ef38f50786c245066ef9dca2da5de12061f9569715d1fd81e842` | `identity::sdk` (`sendspin-sdk`) | `2749ee07e4974f3879297af12d651349df33f46125a100cc935bf6966ed8af45` |
+| 1 | `0001-stream-end-reason.patch` | `16dc85759bc9a1734c1d891a82c32e52536c2c352aa736620103c9511412bc14` | `identity::sdk` (`sendspin-sdk`) | `b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88` |
+| 2 | `0002-stream-clear-boundary.patch` | `ca3e820fb0db260e35b26e3ef48680b47e67caa18d8ab04e90abc4eff64c84de` | `identity::sdk` (`sendspin-sdk`) | `b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88` |
+| 3 | `0003-runtime-required-lead.patch` | `89dad2513a739109164935d35e16880d534147e8eabd44d65617c5f6dd4391c8` | `identity::sdk` (`sendspin-sdk`) | `b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88` |
+| 4 | `0008-time-burst-min-interval.patch` | `f1ae7e5a535caf0802894317de2e60c613e3601baac4fa89b3b063ca4cb2db4f` | `identity::sdk` (`sendspin-sdk`) | `b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88` |
+| 5 | `0004-sync-stats.patch` | `2c7b246e562677ff7c42b967c266507c1f7519eb2008112d9094b535e0a8f573` | `identity::sdk` (`sendspin-sdk`) | `b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88` |
+| 6 | `0009-start-silence.patch` | `4f6959a39948da245e726d9d05e206ebf55d749a1fc7f2be523b02d044d9b6a9` | `identity::sdk` (`sendspin-sdk`) | `b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88` |
+| 7 | `0005-start-alignment.patch` | `836f3927e2b5a9578a0e003908efb01118aa35a7ba525de7b9774867f99b721c` | `identity::sdk` (`sendspin-sdk`) | `b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88` |
+| 8 | `0006-fractional-resampler.patch` | `991d6c1c4f6d71ba28c4454ca37dfd977fd66d763e846bbc745209c126f4e1cc` | `identity::sdk` (`sendspin-sdk`) | `b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88` |
+| 9 | `0007-continuous-soft-sync.patch` | `415f3067a121806781e59c02b1dad46e3f4fd56d24c0feb4c953466cf2cdc386` | `identity::sdk` (`sendspin-sdk`) | `b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88` |
+| 10 | `0010-output-latency-steps.patch` | `c4eeede62bb73b30eaba2ebbc9b9efad54ce8a2ccf8e67c3b3f17bd3e50263d2` | `identity::sdk` (`sendspin-sdk`) | `b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88` |
+| 11 | `0011-older-servers.patch` | `c3a5355ad201772531cac35c69f032e437efca36a64df2452373ccee341a3c89` | `identity::sdk` (`sendspin-sdk`) | `b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88` |
 
 The patch bytes are owned by the **Platform** repository
 (`tools/mt8163-arm32/sendspin/patches/`), not the Product repository. **Every**
@@ -185,13 +206,13 @@ submodule) lands, and repeated staging is idempotent.
 Any future patch — or any change to these — must move the lock, this contract,
 and the Product inventory mirror together in one coordinated change, and patch
 ownership stays with LibreEcho-Platform. A tree that is not the archive plus
-exactly this ordered patch list is refused; the pinned archive `2749ee07…` and
+exactly this ordered patch list is refused; the pinned archive `b4af3360…` and
 its SHA-256 are unchanged.
 
 Staged identity is the mode-aware tree digest the Platform verifier computes.
 The patched SDK tree digest is
-`0ce8a802a8a8558052d20b3bf13e2783e239e011faf6ec3267733a87aefa6b52` (184 files),
-and the pinned archive `2749ee07…` is unchanged. Both the Product materializer
+`992219cc4a153ef18aa3c2e66171b76c6e686cea1e26164a09e2f731602c93e7` (277 files),
+and the pinned archive `b4af3360…` is unchanged. Both the Product materializer
 and the Platform verifier extract with `tarfile` `filter="data"`, which keeps
 the stored member permissions (it clears only setuid/setgid/sticky and
 group/other write bits) and applies them with an explicit `chmod`, so this
@@ -267,7 +288,10 @@ Every message carries four independent unsigned 64-bit counters. They are
 local timestamp at which the already-submitted frames *will* have physically
 played — it is **not** the enqueue time, and it never moves backwards within a
 generation. Reporting enqueue time (or a non-monotonic estimate) would corrupt
-the SDK's sync math and is a contract violation.
+the SDK's sync math and is a contract violation. The estimate is on the engine's
+clock, `CLOCK_MONOTONIC`, which NTP adjusts, while the SDK keeps time on
+`CLOCK_MONOTONIC_RAW`; the companion measures the offset between the two anew for
+every estimate it hands to the SDK.
 
 ### 4.6 `FINISH` and `RESET`
 
@@ -288,23 +312,28 @@ the SDK's sync math and is a contract violation.
 
 ## 6. Format freeze
 
-- **First deliverable: PCM only** — 48 kHz, stereo, signed 16-bit little endian.
-- **FLAC later**, once PCM sync is proven; the micro-flac closure is already
-  pinned for it.
-- **Opus and every unused role are off** (`SENDSPIN_ENABLE_OPUS=OFF`; controller,
-  metadata, color, artwork, and visualizer roles excluded). This keeps the
+- 48 kHz, stereo, signed 16-bit. The player offers a server **FLAC** first and
+  **PCM** (little endian) as the fallback. The SDK decodes FLAC with micro-flac, so
+  the sink only ever carries PCM.
+- **Opus and every unused role are off** (`SENDSPIN_ENABLE_OPUS=OFF`,
+  `SENDSPIN_ENABLE_SOURCE=OFF`; controller, metadata, color, artwork, and
+  visualizer roles excluded). This keeps the
   closure minimal (a policy exclusion; no licensing conclusion is asserted).
 
 ## 7. Security posture
 
-- Production requires the **strict encrypted RC1** handshake and pairing. There
-  is **no fallback** to legacy `client/hello` and no "allow non-compliant clients"
-  path in the integration.
+- Production requires the **strict encrypted** handshake. There is **no fallback**
+  to legacy `client/hello` and no "allow non-compliant clients" path in the
+  integration.
+- A server has to be **paired** before it can play, unless the owner turns on
+  **Play without pairing**, which is off by default. Then any server on the network
+  can play. Its connection is still encrypted, but with a published key that
+  authenticates nobody.
 - Identity/pairing material is generated device-local; no key or pairing secret
   is ever committed or uploaded (the device-local runtime import contract stays
   in force).
 
-## 8. Validation ladder (not yet performed)
+## 8. Validation ladder
 
 This document is a contract, not evidence. Ordered gates, each producing its own
 evidence before the next:
@@ -313,7 +342,8 @@ evidence before the next:
 2. Platform: `SOURCE.lock` digest agreement and offline staging digest check.
 3. UI: host C++20 build of the companion against staged sources.
 4. Cross-repo: session wiring against the aiosendspin oracle, host-only.
-5. Image + hardware: deferred; requires explicit authorization.
+5. Image + hardware: requires explicit authorization.
 
-**No production-ready claim is made here.** Nothing above has been built,
-flashed, or validated on hardware.
+**No production-ready claim is made here.** What was checked on hardware is in the
+release notes, for the first time in those of 0.14.5
+([`release/radar-puffin-v0.14.5.md`](../../release/radar-puffin-v0.14.5.md)).
