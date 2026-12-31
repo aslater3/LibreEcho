@@ -18,6 +18,11 @@ cat >"$OUTPUT" <<'EOF'
 ctrl_interface=/tmp/wpa_ctrl
 update_config=1
 country=GB
+# The device is mains-powered and must stay reachable while idle: with Wi-Fi
+# power save on, an idle station only answers ARP from peers it has recently
+# talked to, so it looks unreachable until it initiates contact itself (#482).
+# wpa_supplicant defaults to power save on; switch it off explicitly.
+power_save=0
 EOF
 chmod 0600 "$OUTPUT"
 
