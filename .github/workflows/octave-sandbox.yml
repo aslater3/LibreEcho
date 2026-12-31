@@ -1,0 +1,70 @@
+name: OCTAVE sandbox
+on:
+  push:
+    branches: [feat/octave-v9-sandbox]
+    paths: ['build/octave/**', '.github/workflows/octave-sandbox.yml']
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        options: [octave]
+        required: true
+permissions:
+  contents: read
+jobs:
+  octave:
+    if: github.repository == 'aslater3/LibreEcho' && (github.event_name == 'push' || inputs.target == 'octave')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          path: product
+          sparse-checkout: |
+            build/octave
+            .github/workflows
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: aslater3/LibreEcho-Linux
+          ref: b875400808964fa575b8bdc6ddf572552df1d7cb
+          persist-credentials: false
+          path: linux
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: aslater3/LibreEcho-UI
+          ref: b09693e0b1dd26698519f0c416a45d4d7c2b7e69
+          persist-credentials: false
+          path: ui
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: aslater3/LibreEcho-Platform
+          ref: 0d112c2a9b495933169bc25f640cb3796d7d83b6
+          persist-credentials: false
+          path: platform
+      - name: Prepare compilers and QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y gcc-aarch64-linux-gnu device-tree-compiler flex bison cpio qemu-system-arm libelf-dev libssl-dev bc
+          python3 -m pip install --require-hashes --only-binary=:all: --target "$RUNNER_TEMP/compiler" -r product/build/octave/compiler.txt
+          echo "$RUNNER_TEMP/compiler/ziglang" >> "$GITHUB_PATH"
+      - name: Validate OCTAVE and compile isolated components
+        run: |
+          python3 -B product/build/octave/test_contract.py
+          python3 product/build/octave/check.py
+          mkdir stage
+          cd stage
+          bash ../platform/tools/mt8167-arm64/targets/octave/sandbox.sh ../linux ../ui
+          sha256sum -c component-sha256.txt
+          cd ..
+          python3 product/build/octave/check.py
+          git -C product rev-parse HEAD >stage/product-revision.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: libreecho-octave-sandbox-${{ github.sha }}
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            stage/component-sha256.txt
+            stage/product-revision.txt
+            product/build/octave/target.json

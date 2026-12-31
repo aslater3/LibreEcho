@@ -1,0 +1,16 @@
+{
+  "target_id": "octave",
+  "fastboot_product": "OCTAVE",
+  "soc": "mt8167",
+  "arch": "arm64",
+  "hw_profile": "octave-prq@1",
+  "purpose": "sandbox",
+  "hardware_accepted": false,
+  "publish": false,
+  "installable": false,
+  "components": {
+    "linux": "b875400808964fa575b8bdc6ddf572552df1d7cb",
+    "ui": "b09693e0b1dd26698519f0c416a45d4d7c2b7e69",
+    "platform": "0d112c2a9b495933169bc25f640cb3796d7d83b6"
+  }
+}
