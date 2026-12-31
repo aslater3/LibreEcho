@@ -10,7 +10,7 @@
   "installable": false,
   "components": {
     "linux": "b875400808964fa575b8bdc6ddf572552df1d7cb",
-    "ui": "b09693e0b1dd26698519f0c416a45d4d7c2b7e69",
-    "platform": "0d112c2a9b495933169bc25f640cb3796d7d83b6"
+    "ui": "ecc0187853f26b0f5769272750712ef70112710c",
+    "platform": "e97bc4c23b4f66e4ad6c23f1132e1b35154f1847"
   }
 }

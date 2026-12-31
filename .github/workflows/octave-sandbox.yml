@@ -33,13 +33,13 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: aslater3/LibreEcho-UI
-          ref: b09693e0b1dd26698519f0c416a45d4d7c2b7e69
+          ref: ecc0187853f26b0f5769272750712ef70112710c
           persist-credentials: false
           path: ui
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: aslater3/LibreEcho-Platform
-          ref: 0d112c2a9b495933169bc25f640cb3796d7d83b6
+          ref: e97bc4c23b4f66e4ad6c23f1132e1b35154f1847
           persist-credentials: false
           path: platform
       - name: Prepare compilers and QEMU
@@ -66,5 +66,6 @@ jobs:
           if-no-files-found: error
           path: |
             stage/component-sha256.txt
+            stage/octave-v10-userspace.tar.gz
             stage/product-revision.txt
             product/build/octave/target.json
