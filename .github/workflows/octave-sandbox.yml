@@ -33,19 +33,19 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: aslater3/LibreEcho-UI
-          ref: ecc0187853f26b0f5769272750712ef70112710c
+          ref: 0f7790db962a860856f551fc0a9ce68f0075dd4e
           persist-credentials: false
           path: ui
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: aslater3/LibreEcho-Platform
-          ref: e97bc4c23b4f66e4ad6c23f1132e1b35154f1847
+          ref: 4609b5dbd4b85f6924286a0c1f910d25d1b04bad
           persist-credentials: false
           path: platform
       - name: Prepare compilers and QEMU
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y gcc-aarch64-linux-gnu device-tree-compiler flex bison cpio qemu-system-arm libelf-dev libssl-dev bc
+          sudo apt-get install -y gcc-aarch64-linux-gnu device-tree-compiler flex bison cpio qemu-system-arm qemu-user libelf-dev libssl-dev bc
           python3 -m pip install --require-hashes --only-binary=:all: --target "$RUNNER_TEMP/compiler" -r product/build/octave/compiler.txt
           echo "$RUNNER_TEMP/compiler/ziglang" >> "$GITHUB_PATH"
       - name: Validate OCTAVE and compile isolated components
@@ -55,6 +55,7 @@ jobs:
           mkdir stage
           cd stage
           bash ../platform/tools/mt8167-arm64/targets/octave/sandbox.sh ../linux ../ui
+          python3 -B ../ui/ports/octave/test_setup.py
           sha256sum -c component-sha256.txt
           cd ..
           python3 product/build/octave/check.py
