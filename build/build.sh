@@ -2575,7 +2575,7 @@ TARGET=$1
 # The legacy CURRENT is Radar-only; Biscuit never replaces Radar discovery.
 [[ "$TARGET" == radar_puffin ]] || publish_current=0
 export LIBREECHO_TARGET="$TARGET"
-# Opt in only for the coordinated Radar PR or the 0.14.8 signed Radar
+# Opt in only for the coordinated Radar PR or the 0.15.0 signed Radar
 # sandbox. Published dev builds also use the dev channel and local signing.
 export LIBREECHO_VOICE_FRONT_END=off
 if [[ "$TARGET" == radar_puffin && "$UPDATE_CHANNEL" == dev &&
@@ -2584,7 +2584,7 @@ if [[ "$TARGET" == radar_puffin && "$UPDATE_CHANNEL" == dev &&
   export LIBREECHO_VOICE_FRONT_END=radar-v1
 elif [[ "$TARGET" == radar_puffin && "$UPDATE_CHANNEL" == dev &&
         "${GITHUB_EVENT_NAME:-}" == workflow_dispatch &&
-        "${GITHUB_REF:-}" == refs/heads/release/0.14.8 &&
+        "${GITHUB_REF:-}" == refs/heads/release/0.15.0 &&
         "${OTA_SIGNING_MODE:-}" == local ]]; then
   profile="$(python3 -I -B - "$GITHUB_EVENT_PATH" <<'PY'
 import json, sys

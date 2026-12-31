@@ -359,6 +359,8 @@ jobs:
             build.tests.test_ota_v2_signing \
             build.tests.test_ota_v2_complete_gate \
             build.tests.test_public_inputs \
+            build.tests.test_stt_decoder_payload \
+            build.tests.test_voice_front_end_profile \
             build.tests.test_ui_mbedtls_pipeline \
             build.tests.test_ui_opus_pipeline \
             build.tests.test_public_neural_deps \

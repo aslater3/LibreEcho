@@ -18,7 +18,7 @@ class FrontEndProfile(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             event = Path(temp) / "event.json"
             dispatch = dict(profile, GITHUB_EVENT_NAME="workflow_dispatch",
-                            GITHUB_HEAD_REF="", GITHUB_REF="refs/heads/release/0.14.8",
+                            GITHUB_HEAD_REF="", GITHUB_REF="refs/heads/release/0.15.0",
                             GITHUB_EVENT_PATH=str(event), OTA_SIGNING_MODE="local")
             inputs = dict(build_purpose="sandbox", sandbox_signing="signed",
                           targets="radar_puffin", ssh_enabled="disabled")
@@ -30,16 +30,20 @@ class FrontEndProfile(unittest.TestCase):
                 ({"targets": "radar_puffin,biscuit"}, {}, "off"),
                 ({"ssh_enabled": "enabled"}, {}, "off"),
                 ({}, {"GITHUB_REF": "refs/heads/main"}, "off"),
+                ({}, {"GITHUB_REF": "refs/heads/release/0.14.8"}, "off"),
                 ({}, {"OTA_SIGNING_MODE": "github"}, "off"),
                 ({}, {"UPDATE_CHANNEL": "stable"}, "off"),
                 ({}, {"TARGET": "biscuit"}, "off"),
+                ({}, {"TARGET": "lidar"}, "off"),
+                ({}, {"TARGET": "octave"}, "off"),
             ]:
                 with self.subTest(inputs=delta, env=overrides):
                     event.write_text(json.dumps({"inputs": {**inputs, **delta}}))
                     result = subprocess.check_output(["bash", "-eu", "-c", script],
                                                      env={**dispatch, **overrides}, text=True)
                     self.assertEqual(result.strip(), "voice_front_end=" + expected)
-        for changes in ({}, {"TARGET": "biscuit"}, {"UPDATE_CHANNEL": "stable"},
+        for changes in ({}, {"TARGET": "biscuit"}, {"TARGET": "lidar"},
+                        {"TARGET": "octave"}, {"UPDATE_CHANNEL": "stable"},
                         {"GITHUB_EVENT_NAME": "push"}, {"GITHUB_HEAD_REF": "another"},
                         {"GITHUB_EVENT_NAME": "workflow_dispatch"}):
             env = {**profile, **changes}
