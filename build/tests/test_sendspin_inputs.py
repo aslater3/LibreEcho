@@ -54,12 +54,12 @@ module = load("fetch_public_deps", FETCHER)
 
 
 # --- Frozen identity (verified against Sendspin upstream) -------------------
-SPEC_COMMIT = "671a34d408581fc25ea56b3528a4a3f13e3be901"
-SPEC_SHA256 = "f0890562729069498cc5da57b63d1eea5f24cd661dc6dfc0c168614a216ffd3e"
-SDK_COMMIT = "8cdd4b38d029f3ef754756d494e0b53c42b81d75"
-SDK_SHA256 = "2749ee07e4974f3879297af12d651349df33f46125a100cc935bf6966ed8af45"
-ORACLE_COMMIT = "83209af414e1950dbbd0ebf60a9c0567b2c5f0c8"
-ORACLE_SHA256 = "805dc716dc6bb80115040c476610342f27b68b44462bbcc0dd2713c2e98fba15"
+SPEC_COMMIT = "daf681a5ead313cde11ade933cbab71b1bc25b46"
+SPEC_SHA256 = "be5691660e8f5f9fb69ac02dc59a1f7345b5cc4ca0a7e50a04d5f16a0671a5a3"
+SDK_COMMIT = "c54293b2a069764f95c891d8bd13176f824b1c48"
+SDK_SHA256 = "b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88"
+ORACLE_COMMIT = "76d2bddae4c6487fbb2a301d7a52d75acfbd50cc"
+ORACLE_SHA256 = "f1f28a6111b5d1091ba1ca84f43999d7feb99b27f7ca981852a62366a3dbe2c9"
 
 # The reviewed SDK patch set and the canonical verifier tree digest. The digest
 # is the mode-aware canonical value produced by the Platform verifier (and the
@@ -67,21 +67,46 @@ ORACLE_SHA256 = "805dc716dc6bb80115040c476610342f27b68b44462bbcc0dd2713c2e98fba1
 # the stored member permissions (it clears only setuid/setgid/sticky and
 # group/other write bits) and applies them with an explicit chmod, so the value
 # is umask-independent -- unlike a `tar` CLI extraction, whose member modes are
-# masked by the process umask. The three patches are applied in declared
-# order (0001, 0002, 0003), each diffing the tree its predecessors patched.
+# masked by the process umask. The eleven patches are applied in declared
+# order (0001, 0002, 0003, 0008, 0004, 0009, 0005, 0006, 0007, 0010, 0011), each
+# diffing the tree its predecessors patched.
 SDK_PATCH_FILE = "0001-stream-end-reason.patch"
-SDK_PATCH_SHA256 = "d9273acc1e014ddc1550b5791a41d8ad360b9639b9f8059c3c6cb4f38ebe7090"
+SDK_PATCH_SHA256 = "16dc85759bc9a1734c1d891a82c32e52536c2c352aa736620103c9511412bc14"
 SDK_PATCH_FILE_2 = "0002-stream-clear-boundary.patch"
-SDK_PATCH_SHA256_2 = "b01f3088e52e779070de4f1ef5191aad1c1e9501e320fb25746b1e244c59007b"
+SDK_PATCH_SHA256_2 = "ca3e820fb0db260e35b26e3ef48680b47e67caa18d8ab04e90abc4eff64c84de"
 SDK_PATCH_FILE_3 = "0003-runtime-required-lead.patch"
-SDK_PATCH_SHA256_3 = "524c658f0c30ef38f50786c245066ef9dca2da5de12061f9569715d1fd81e842"
+SDK_PATCH_SHA256_3 = "89dad2513a739109164935d35e16880d534147e8eabd44d65617c5f6dd4391c8"
+SDK_PATCH_FILE_4 = "0008-time-burst-min-interval.patch"
+SDK_PATCH_SHA256_4 = "f1ae7e5a535caf0802894317de2e60c613e3601baac4fa89b3b063ca4cb2db4f"
+SDK_PATCH_FILE_5 = "0004-sync-stats.patch"
+SDK_PATCH_SHA256_5 = "2c7b246e562677ff7c42b967c266507c1f7519eb2008112d9094b535e0a8f573"
+SDK_PATCH_FILE_6 = "0009-start-silence.patch"
+SDK_PATCH_SHA256_6 = "4f6959a39948da245e726d9d05e206ebf55d749a1fc7f2be523b02d044d9b6a9"
+SDK_PATCH_FILE_7 = "0005-start-alignment.patch"
+SDK_PATCH_SHA256_7 = "836f3927e2b5a9578a0e003908efb01118aa35a7ba525de7b9774867f99b721c"
+SDK_PATCH_FILE_8 = "0006-fractional-resampler.patch"
+SDK_PATCH_SHA256_8 = "991d6c1c4f6d71ba28c4454ca37dfd977fd66d763e846bbc745209c126f4e1cc"
+SDK_PATCH_FILE_9 = "0007-continuous-soft-sync.patch"
+SDK_PATCH_SHA256_9 = "415f3067a121806781e59c02b1dad46e3f4fd56d24c0feb4c953466cf2cdc386"
+SDK_PATCH_FILE_10 = "0010-output-latency-steps.patch"
+SDK_PATCH_SHA256_10 = "c4eeede62bb73b30eaba2ebbc9b9efad54ce8a2ccf8e67c3b3f17bd3e50263d2"
+SDK_PATCH_FILE_11 = "0011-older-servers.patch"
+SDK_PATCH_SHA256_11 = "c3a5355ad201772531cac35c69f032e437efca36a64df2452373ccee341a3c89"
 SDK_PATCHES = (
     (SDK_PATCH_FILE, SDK_PATCH_SHA256),
     (SDK_PATCH_FILE_2, SDK_PATCH_SHA256_2),
     (SDK_PATCH_FILE_3, SDK_PATCH_SHA256_3),
+    (SDK_PATCH_FILE_4, SDK_PATCH_SHA256_4),
+    (SDK_PATCH_FILE_5, SDK_PATCH_SHA256_5),
+    (SDK_PATCH_FILE_6, SDK_PATCH_SHA256_6),
+    (SDK_PATCH_FILE_7, SDK_PATCH_SHA256_7),
+    (SDK_PATCH_FILE_8, SDK_PATCH_SHA256_8),
+    (SDK_PATCH_FILE_9, SDK_PATCH_SHA256_9),
+    (SDK_PATCH_FILE_10, SDK_PATCH_SHA256_10),
+    (SDK_PATCH_FILE_11, SDK_PATCH_SHA256_11),
 )
 CANONICAL_SDK_PATCHED_TREE_SHA256 = (
-    "0ce8a802a8a8558052d20b3bf13e2783e239e011faf6ec3267733a87aefa6b52"
+    "992219cc4a153ef18aa3c2e66171b76c6e686cea1e26164a09e2f731602c93e7"
 )
 
 # name -> {commit, archive_sha256, submodules: {path: (commit, sha256)}}
@@ -90,26 +115,26 @@ EXPECTED = {
     "sendspin-sdk": {"commit": SDK_COMMIT, "sha": SDK_SHA256},
     "sendspin-server-oracle": {"commit": ORACLE_COMMIT, "sha": ORACLE_SHA256},
     "sendspin-arduinojson": {
-        "commit": "32520135092970120a5ac165cf45f48e658c421d",
-        "sha": "9e48d9b1c690eed365e95a690c76f917af104eb74ffe3916568351dc78d45b2e",
+        "commit": "77771d3c07668e01d8f52acb03910c1110bb373f",
+        "sha": "a67972572d05c8a3148449cb99e0968eda671c04da1c643b429f04cbb4b644ed",
     },
     "sendspin-ixwebsocket": {
-        "commit": "c5a02f1066fb0fde48f80f51178429a27f689a39",
-        "sha": "ef272693e67daef33275daa8d3685f48e8fe4dbe098338750f9dad3013016d96",
+        "commit": "3d9c87b546f2eb9ac42f4f5d213ea0f191181fe7",
+        "sha": "40f9f7a95505427aa45352119c39cb407c15a2474ac2ee778d414a89887d3ff7",
     },
     "sendspin-micro-flac": {
-        "commit": "9f8bfe5c9ee46cea175084b49ae8ac95545705b5",
-        "sha": "bab7a0adc5a5a016d32bcb7cb17f38477f2397d4ef2d6f6de2dfecb990388bb7",
+        "commit": "1f105abac80a9d49b235effe9c1c9d8a0c1fcba5",
+        "sha": "cff087ce5c6176f8c47a5e285dec1d797f4fde84f934d3f0cabb308513fb5b7d",
         "submodules": {
             "lib/micro-ogg-demuxer": (
-                "865ad9d831e7dc76bb9c142607bae33fc75648e7",
-                "bb81cc1b64d1d888e5d5c93d12d07629887d1a197ab699e196fc37698e9f47bd",
+                "a7c095a33921fbc6126df7d7e6cdc3aeb8f9975d",
+                "f97af2a5580ff7a2f0488edb174652b81f82ddf280a4f2f6f0de143f60919058",
             )
         },
     },
     "sendspin-noise-c": {
-        "commit": "a1e08809a1b8f65cd91765ba7d68a6d00648ad61",
-        "sha": "0bfe220508f412c3944a9fe1ed38b741940a5bbcb001cd751f79fb0ee6ec63a8",
+        "commit": "e6c00142f34ce52d32ef24b9128410729c21a8fb",
+        "sha": "e81cd546b12a6e4c478ce1a151bae96e6a29c207b7c553447cc6f5a5a25d7ced",
     },
 }
 
@@ -174,6 +199,7 @@ class SendspinInputContractTests(unittest.TestCase):
             subs["lib/micro-ogg-demuxer"]["archive_sha256"],
             EXPECTED["sendspin-micro-flac"]["submodules"]["lib/micro-ogg-demuxer"][1],
         )
+        self.assertEqual(subs["lib/micro-ogg-demuxer"]["license"], "Apache-2.0")
 
     def test_opus_and_unused_roles_are_not_staged(self):
         records = _records()
@@ -182,6 +208,7 @@ class SendspinInputContractTests(unittest.TestCase):
         self.assertNotIn("sendspin-micro-opus", records)
         doc = ARCH_DOC.read_text(encoding="utf-8")
         self.assertIn("SENDSPIN_ENABLE_OPUS=OFF", doc)
+        self.assertIn("SENDSPIN_ENABLE_SOURCE=OFF", doc)
 
     def test_loader_rejects_sendspin_record_without_archive_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -983,6 +1010,14 @@ class SendspinLockContractTests(unittest.TestCase):
                 (SDK_PATCH_FILE, SDK_PATCH_SHA256, "identity::sdk", SDK_SHA256),
                 (SDK_PATCH_FILE_2, SDK_PATCH_SHA256_2, "identity::sdk", SDK_SHA256),
                 (SDK_PATCH_FILE_3, SDK_PATCH_SHA256_3, "identity::sdk", SDK_SHA256),
+                (SDK_PATCH_FILE_4, SDK_PATCH_SHA256_4, "identity::sdk", SDK_SHA256),
+                (SDK_PATCH_FILE_5, SDK_PATCH_SHA256_5, "identity::sdk", SDK_SHA256),
+                (SDK_PATCH_FILE_6, SDK_PATCH_SHA256_6, "identity::sdk", SDK_SHA256),
+                (SDK_PATCH_FILE_7, SDK_PATCH_SHA256_7, "identity::sdk", SDK_SHA256),
+                (SDK_PATCH_FILE_8, SDK_PATCH_SHA256_8, "identity::sdk", SDK_SHA256),
+                (SDK_PATCH_FILE_9, SDK_PATCH_SHA256_9, "identity::sdk", SDK_SHA256),
+                (SDK_PATCH_FILE_10, SDK_PATCH_SHA256_10, "identity::sdk", SDK_SHA256),
+                (SDK_PATCH_FILE_11, SDK_PATCH_SHA256_11, "identity::sdk", SDK_SHA256),
             ],
         )
         # The Product mirror carries the same declaration AND the ownership.
@@ -1619,7 +1654,7 @@ class SendspinOfflineArchiveRouteTests(unittest.TestCase):
                 with self.subTest(route=route):
                     digest, count = module.tree_digest(root / route / "sendspin-sdk")
                     self.assertEqual(digest, CANONICAL_SDK_PATCHED_TREE_SHA256)
-                    self.assertEqual(count, 184)
+                    self.assertEqual(count, 277)
 
 
 class SendspinRealPatchClosureTests(unittest.TestCase):
@@ -1675,7 +1710,7 @@ class SendspinRealPatchClosureTests(unittest.TestCase):
             # a copy is refused for identity::sdk.
             import shutil
             pristine = Path(tmp) / "pristine"
-            shutil.copytree(output, pristine)
+            shutil.copytree(output, pristine, symlinks=True)
             for patch_name, _digest in reversed(SDK_PATCHES):
                 reverted = subprocess.run([
                     "patch", "-R", "-p1", "--no-backup-if-mismatch",

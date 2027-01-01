@@ -98,9 +98,10 @@ ARM executable built from the LibreEcho UI sources and the pinned Sendspin C++
 SDK (Apache-2.0) with ArduinoJson (MIT), IXWebSocket (BSD-3-Clause), micro-flac
 and micro-ogg-demuxer (Apache-2.0) and noise-c (MIT), statically linked against
 glibc and the GCC runtime. `usr/local/share/licenses/libreecho-sendspin/` holds
-each component's license text, the glibc and GCC runtime notices, and a
-component/commit inventory; the pinned commits are listed in
-`build/inputs/public-inputs.json`.
+each component's license text, the notices of the code embedded in IXWebSocket
+and noise-c and of Project Nayuki's FLAC decoder (MIT), on which micro-flac is
+based, the glibc and GCC runtime notices, and a component/commit inventory; the
+pinned commits are listed in `build/inputs/public-inputs.json`.
 
 ### Speech to text
 

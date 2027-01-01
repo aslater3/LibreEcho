@@ -10,24 +10,80 @@
     "applied": [
       {
         "file": "0001-stream-end-reason.patch",
-        "sha256": "d9273acc1e014ddc1550b5791a41d8ad360b9639b9f8059c3c6cb4f38ebe7090",
+        "sha256": "16dc85759bc9a1734c1d891a82c32e52536c2c352aa736620103c9511412bc14",
         "target": "identity::sdk",
-        "pristine_archive_sha256": "2749ee07e4974f3879297af12d651349df33f46125a100cc935bf6966ed8af45",
-        "note": "Adds SendspinStreamEndReason (NATURAL/ROLE_REMOVED/DISCONNECTED) to PlayerRoleListener::on_stream_end() through a source-compatible reason overload, and an on_stream_clear() seek notification. Applied to the SDK staged tree after its archive bytes are verified; the pinned archive and its sha256 are unchanged."
+        "pristine_archive_sha256": "b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88",
+        "note": "Adds SendspinStreamEndReason (NATURAL/ROLE_REMOVED/DISCONNECTED) as the parameter of a new PlayerRoleListener::on_stream_end() overload, whose default calls the parameterless one. A server/activate that removes the player role or drops 'playback' reports ROLE_REMOVED; a teardown that overtakes an end not yet reported replaces its reason. Applied to the SDK staged tree after its archive bytes are verified; the pinned archive and its sha256 are unchanged."
       },
       {
         "file": "0002-stream-clear-boundary.patch",
-        "sha256": "b01f3088e52e779070de4f1ef5191aad1c1e9501e320fb25746b1e244c59007b",
+        "sha256": "ca3e820fb0db260e35b26e3ef48680b47e67caa18d8ab04e90abc4eff64c84de",
         "target": "identity::sdk",
-        "pristine_archive_sha256": "2749ee07e4974f3879297af12d651349df33f46125a100cc935bf6966ed8af45",
-        "note": "Applied after 0001 (list order), so it diffs the 0001-patched tree. Adds PlayerRoleListener::on_stream_boundary(clear_generation): a synchronous seek boundary fired on the sync task thread inside apply_stream_clear() and its return value is removed from the accepted-minus-played ledger without a notify_audio_played() call. Additive default returns 0 and preserves prior behavior. Pinned archive and its sha256 are unchanged."
+        "pristine_archive_sha256": "b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88",
+        "note": "Applied after 0001 (list order), so it diffs the 0001-patched tree. Adds PlayerRoleListener::on_stream_boundary(token), called on the sync task thread at a stream/clear without from_timestamp, between the last write from before the seek and the first after it, once per clear. It returns the frames the output dropped unplayed; the sync task takes them back out of its queued-audio accounting (QueuedAudio and SinkClock), so the next write is placed where the audio still playing ends. An output left without audio fills its period up with silence and plays what follows later, so the next report starts the estimate of the output over; 0010 limits that to drops whose reports show such a delay. The default returns 0 and leaves the audio unchanged. PlayerRole::notify_audio_dropped() books out frames the output lost without a seek the same way. Also keeps a stream/start that follows a clear and a teardown at once from being ended by that teardown, a race the pinned commit has. Pinned archive and its sha256 are unchanged."
       },
       {
         "file": "0003-runtime-required-lead.patch",
-        "sha256": "524c658f0c30ef38f50786c245066ef9dca2da5de12061f9569715d1fd81e842",
+        "sha256": "89dad2513a739109164935d35e16880d534147e8eabd44d65617c5f6dd4391c8",
         "target": "identity::sdk",
-        "pristine_archive_sha256": "2749ee07e4974f3879297af12d651349df33f46125a100cc935bf6966ed8af45",
-        "note": "Applied after 0002 (list order). Adds PlayerRole::set_required_lead_time_ms(): a runtime override of PlayerRoleConfig::required_lead_time_ms (0 restores the configured value, the pipeline floor still applies) that republishes client/state, so a player whose output is already running can ask for a short lead on the next stream start or seek."
+        "pristine_archive_sha256": "b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88",
+        "note": "Applied after 0002 (list order). Adds PlayerRole::set_required_lead_time_ms(): replaces PlayerRoleConfig::required_lead_time_ms at runtime (0 goes back to the configured value, the pipeline floor still applies) and publishes client/state when the value changes, so a player whose output is already running can ask for a short lead on the next stream start or seek."
+      },
+      {
+        "file": "0008-time-burst-min-interval.patch",
+        "sha256": "f1ae7e5a535caf0802894317de2e60c613e3601baac4fa89b3b063ca4cb2db4f",
+        "target": "identity::sdk",
+        "pristine_archive_sha256": "b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88",
+        "note": "Applied after 0003 (list order). Adds SendspinClientConfig::time_burst_min_interval_ms: once a time burst has every reply, the next starts twice as long after its start as it took, but no sooner than this minimum and no later than time_burst_interval_ms, whose waits every burst keeps. The player sets 500, so a fast server is measured twice a second, while a slow one keeps 1 s for each answer and still sets the clock. The inbound ring is sized for the minimum. Unset, the library behaves as before."
+      },
+      {
+        "file": "0004-sync-stats.patch",
+        "sha256": "2c7b246e562677ff7c42b967c266507c1f7519eb2008112d9094b535e0a8f573",
+        "target": "identity::sdk",
+        "pristine_archive_sha256": "b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88",
+        "note": "Applied after 0008 (list order). Adds PlayerRole::sync_stats(), the error of the chunk judged last, the soft sync's correction rate, and the stream's losses of sync, chunks skipped as late included, and underruns, silences that only the playback reports show included, and SendspinClient::clock_stats(), the standard deviation of the clock offset and the round trip of the latest measurement. Both return nullopt while there is nothing to report and may be called on any thread; a reader never holds up the audio. Playback is unchanged."
+      },
+      {
+        "file": "0009-start-silence.patch",
+        "sha256": "4f6959a39948da245e726d9d05e206ebf55d749a1fc7f2be523b02d044d9b6a9",
+        "target": "identity::sdk",
+        "pristine_archive_sha256": "b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88",
+        "note": "Applied after 0004 (list order). A hard sync writes the silence ahead of early audio at most 20 ms at a time and measures the gap again after each piece. Written all at once from the estimate at a seek, it ended too late when the output was opened anew and plays later since, and the beginning of the audio after it was dropped as late. What is left of the silence that bridges a missing chunk is dropped when the chunk arrives, as it went out ahead of the audio and made it late."
+      },
+      {
+        "file": "0005-start-alignment.patch",
+        "sha256": "836f3927e2b5a9578a0e003908efb01118aa35a7ba525de7b9774867f99b721c",
+        "target": "identity::sdk",
+        "pristine_archive_sha256": "b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88",
+        "note": "Applied after 0009 (list order). After the output ran dry, and at a start whose clock was measured late, the audio is held back and silence written until a playback report covers some of that silence, then placed by the report; for two seconds at most, with half a second written ahead at most, also while a seek's audio is on its way. The two seconds start over when a stream/clear with from_timestamp takes that audio and its replacement arrives. Fills and drops whole frames rounded to the nearest, settles a start to 100 us instead of 500, and for 250 ms after the estimate of the output started over takes a report off by more than 1 ms at once. An underrun counts as one loss of sync, and one soon after it as another."
+      },
+      {
+        "file": "0006-fractional-resampler.patch",
+        "sha256": "991d6c1c4f6d71ba28c4454ca37dfd977fd66d763e846bbc745209c126f4e1cc",
+        "target": "identity::sdk",
+        "pristine_archive_sha256": "b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88",
+        "note": "Applied after 0005 (list order). Adds FractionalResampler, a windowed sinc filter of 64 taps in 512 phases with triangular dither, which plays audio at a rate a few ppm off 1. Until such a rate is first set, it hands on what it was given, bit for bit. Nothing uses it before 0007. The build option SENDSPIN_ENABLE_CONTINUOUS_SYNC compiles it in and is on outside ESP-IDF, so the player has it."
+      },
+      {
+        "file": "0007-continuous-soft-sync.patch",
+        "sha256": "415f3067a121806781e59c02b1dad46e3f4fd56d24c0feb4c953466cf2cdc386",
+        "target": "identity::sdk",
+        "pristine_archive_sha256": "b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88",
+        "note": "Applied after 0006 (list order). Adds SoftSyncMethod: CONTINUOUS runs all audio through the resampler of 0006 and closes a sync error to the end, WHOLE_FRAME inserts and drops single frames as before, bit for bit, and leaves an error of up to about a frame alone. PlayerRoleConfig::soft_sync_method and PlayerRole::set_soft_sync_method() choose one from the next stream on, PlayerRole::has_soft_sync_method() tells which are built in; outside ESP-IDF both are, and CONTINUOUS is the default. The resampler holds 32 frames back, which count as audio still to play and are played, dropped or taken back wherever the audio breaks off. PlayerSyncStats::clipped_samples counts the samples it had to cut off at full scale."
+      },
+      {
+        "file": "0010-output-latency-steps.patch",
+        "sha256": "c4eeede62bb73b30eaba2ebbc9b9efad54ce8a2ccf8e67c3b3f17bd3e50263d2",
+        "target": "identity::sdk",
+        "pristine_archive_sha256": "b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88",
+        "note": "Applied after 0007 (list order). An output that skips a few milliseconds of audio, or fills in as much silence, plays that much earlier or later from then on. The estimate of the output averaged such a step in and took part of it for drift, so soft sync overshot. Reports that agree for 250 ms on an error beyond 0.4 ms and beyond four times the output's mean error now move the estimate there, by 4.9 ms at most, and leave the drift as it was. At a third step with less than a minute between them, or at a second that repeats the first, the estimate goes back to averaging, as a position that moves in ticks looks like such steps. After the output dropped audio, the estimate starts over only if the reports of the next 250 ms show that what follows plays later: two in a row, close to each other, that are off by more than four times the mean error, at least 0.1 ms, or one that is off by more than twice as much and more than 1 ms. An output that plays on without a gap keeps its estimate. In the first 9 reports of a player, whose mean error is not known yet, the next report starts the estimate over. When the output loses more than 0.1 ms of audio outside a seek, as much silence goes out at once, ahead of the rest of the chunk in hand. Silence that the output has no room for yet goes out once it has, unless the next chunk is judged first and makes up for it. That chunk is judged as after a hard sync either way. A loss past the error a hard sync starts at, 5 ms or 14 ms in steady state, is left to a hard sync at the next chunk. No API is added."
+      },
+      {
+        "file": "0011-older-servers.patch",
+        "sha256": "c3a5355ad201772531cac35c69f032e437efca36a64df2452373ccee341a3c89",
+        "target": "identity::sdk",
+        "pristine_archive_sha256": "b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88",
+        "note": "Applied after 0010 (list order). Keeps the connection to servers before aiosendspin 11.0.0, as Music Assistant 2.10.7 to 2.10.13 have them: those send the group_id as a UUID and do not cut server and group names; the client closed the connection on either, so it neither played nor paired. A group_id string that is not 43 base64url characters is now taken as empty, and a server or group name over 64 bytes is cut at a character. The Sendspin spec has the client close the connection in both cases (messaging.md 'group/update' and 'Out-of-range values'), so this patch stays in LibreEcho and is never offered to Sendspin. Metadata texts over 255 bytes and an artwork_url over 2048 bytes still close the connection, and those servers do not cut them, so this is enough only while the player has no metadata role. Drop it once LibreEcho requires Music Assistant 2.10.14 or later."
       }
     ]
   },
@@ -94,13 +150,13 @@
     {"name": "wakeword-alexa", "url": "https://media.githubusercontent.com/media/dscripka/openWakeWord/v0.5.1/openwakeword/resources/models/alexa_v0.1.onnx", "sha256": "6ff566a01d12670e8d9e3c59da32651db1575d17272a601b7f8a39283dfbae3e", "kind": "model", "license": "CC-BY-NC-SA-4.0", "redistribution": "cleared"},
     {"name": "wakeword-embedding", "url": "https://media.githubusercontent.com/media/dscripka/openWakeWord/v0.5.1/openwakeword/resources/models/embedding_model.onnx", "sha256": "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f", "kind": "model", "license": "Apache-2.0", "redistribution": "cleared"},
     {"name": "wakeword-melspectrogram", "url": "https://media.githubusercontent.com/media/dscripka/openWakeWord/v0.5.1/openwakeword/resources/models/melspectrogram.onnx", "sha256": "ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f", "kind": "model", "license": "Apache-2.0", "redistribution": "cleared"},
-    {"name": "sendspin-protocol-spec", "url": "https://github.com/Sendspin/spec.git", "sha256": "", "commit": "671a34d408581fc25ea56b3528a4a3f13e3be901", "archive_url": "https://github.com/Sendspin/spec/archive/671a34d408581fc25ea56b3528a4a3f13e3be901.tar.gz", "archive_sha256": "f0890562729069498cc5da57b63d1eea5f24cd661dc6dfc0c168614a216ffd3e", "kind": "source-git", "license": "Community-Spec-1.0", "redistribution": "source-git-pinned"},
-    {"name": "sendspin-sdk", "url": "https://github.com/Sendspin/sendspin-cpp.git", "sha256": "", "commit": "8cdd4b38d029f3ef754756d494e0b53c42b81d75", "archive_url": "https://github.com/Sendspin/sendspin-cpp/archive/8cdd4b38d029f3ef754756d494e0b53c42b81d75.tar.gz", "archive_sha256": "2749ee07e4974f3879297af12d651349df33f46125a100cc935bf6966ed8af45", "kind": "source-git", "license": "Apache-2.0", "redistribution": "source-git-pinned"},
-    {"name": "sendspin-server-oracle", "url": "https://github.com/Sendspin/aiosendspin.git", "sha256": "", "commit": "83209af414e1950dbbd0ebf60a9c0567b2c5f0c8", "archive_url": "https://github.com/Sendspin/aiosendspin/archive/83209af414e1950dbbd0ebf60a9c0567b2c5f0c8.tar.gz", "archive_sha256": "805dc716dc6bb80115040c476610342f27b68b44462bbcc0dd2713c2e98fba15", "kind": "source-git", "license": "Apache-2.0", "redistribution": "source-git-pinned"},
-    {"name": "sendspin-arduinojson", "url": "https://github.com/bblanchon/ArduinoJson.git", "sha256": "", "commit": "32520135092970120a5ac165cf45f48e658c421d", "archive_url": "https://github.com/bblanchon/ArduinoJson/archive/32520135092970120a5ac165cf45f48e658c421d.tar.gz", "archive_sha256": "9e48d9b1c690eed365e95a690c76f917af104eb74ffe3916568351dc78d45b2e", "kind": "source-git", "license": "MIT", "redistribution": "source-git-pinned"},
-    {"name": "sendspin-ixwebsocket", "url": "https://github.com/machinezone/IXWebSocket.git", "sha256": "", "commit": "c5a02f1066fb0fde48f80f51178429a27f689a39", "archive_url": "https://github.com/machinezone/IXWebSocket/archive/c5a02f1066fb0fde48f80f51178429a27f689a39.tar.gz", "archive_sha256": "ef272693e67daef33275daa8d3685f48e8fe4dbe098338750f9dad3013016d96", "kind": "source-git", "license": "BSD-3-Clause", "redistribution": "source-git-pinned"},
-    {"name": "sendspin-micro-flac", "url": "https://github.com/esphome-libs/micro-flac.git", "sha256": "", "commit": "9f8bfe5c9ee46cea175084b49ae8ac95545705b5", "archive_url": "https://github.com/esphome-libs/micro-flac/archive/9f8bfe5c9ee46cea175084b49ae8ac95545705b5.tar.gz", "archive_sha256": "bab7a0adc5a5a016d32bcb7cb17f38477f2397d4ef2d6f6de2dfecb990388bb7", "kind": "source-git", "license": "Apache-2.0", "redistribution": "source-git-pinned", "submodules": [{"path": "lib/micro-ogg-demuxer", "url": "https://github.com/esphome-libs/micro-ogg-demuxer.git", "commit": "865ad9d831e7dc76bb9c142607bae33fc75648e7", "archive_url": "https://github.com/esphome-libs/micro-ogg-demuxer/archive/865ad9d831e7dc76bb9c142607bae33fc75648e7.tar.gz", "archive_sha256": "bb81cc1b64d1d888e5d5c93d12d07629887d1a197ab699e196fc37698e9f47bd"}]},
-    {"name": "sendspin-noise-c", "url": "https://github.com/esphome-libs/noise-c.git", "sha256": "", "commit": "a1e08809a1b8f65cd91765ba7d68a6d00648ad61", "archive_url": "https://github.com/esphome-libs/noise-c/archive/a1e08809a1b8f65cd91765ba7d68a6d00648ad61.tar.gz", "archive_sha256": "0bfe220508f412c3944a9fe1ed38b741940a5bbcb001cd751f79fb0ee6ec63a8", "kind": "source-git", "license": "MIT", "redistribution": "source-git-pinned"},
+    {"name": "sendspin-protocol-spec", "url": "https://github.com/Sendspin/spec.git", "sha256": "", "commit": "daf681a5ead313cde11ade933cbab71b1bc25b46", "archive_url": "https://github.com/Sendspin/spec/archive/daf681a5ead313cde11ade933cbab71b1bc25b46.tar.gz", "archive_sha256": "be5691660e8f5f9fb69ac02dc59a1f7345b5cc4ca0a7e50a04d5f16a0671a5a3", "kind": "source-git", "license": "Community-Spec-1.0", "redistribution": "source-git-pinned"},
+    {"name": "sendspin-sdk", "url": "https://github.com/Sendspin/sendspin-cpp.git", "sha256": "", "commit": "c54293b2a069764f95c891d8bd13176f824b1c48", "archive_url": "https://github.com/Sendspin/sendspin-cpp/archive/c54293b2a069764f95c891d8bd13176f824b1c48.tar.gz", "archive_sha256": "b4af3360b85b37294ba93c3f8449c39ea4e354c993680ea9a671e525f17cfe88", "kind": "source-git", "license": "Apache-2.0", "redistribution": "source-git-pinned"},
+    {"name": "sendspin-server-oracle", "url": "https://github.com/Sendspin/aiosendspin.git", "sha256": "", "commit": "76d2bddae4c6487fbb2a301d7a52d75acfbd50cc", "archive_url": "https://github.com/Sendspin/aiosendspin/archive/76d2bddae4c6487fbb2a301d7a52d75acfbd50cc.tar.gz", "archive_sha256": "f1f28a6111b5d1091ba1ca84f43999d7feb99b27f7ca981852a62366a3dbe2c9", "kind": "source-git", "license": "Apache-2.0", "redistribution": "source-git-pinned"},
+    {"name": "sendspin-arduinojson", "url": "https://github.com/bblanchon/ArduinoJson.git", "sha256": "", "commit": "77771d3c07668e01d8f52acb03910c1110bb373f", "archive_url": "https://github.com/bblanchon/ArduinoJson/archive/77771d3c07668e01d8f52acb03910c1110bb373f.tar.gz", "archive_sha256": "a67972572d05c8a3148449cb99e0968eda671c04da1c643b429f04cbb4b644ed", "kind": "source-git", "license": "MIT", "redistribution": "source-git-pinned"},
+    {"name": "sendspin-ixwebsocket", "url": "https://github.com/machinezone/IXWebSocket.git", "sha256": "", "commit": "3d9c87b546f2eb9ac42f4f5d213ea0f191181fe7", "archive_url": "https://github.com/machinezone/IXWebSocket/archive/3d9c87b546f2eb9ac42f4f5d213ea0f191181fe7.tar.gz", "archive_sha256": "40f9f7a95505427aa45352119c39cb407c15a2474ac2ee778d414a89887d3ff7", "kind": "source-git", "license": "BSD-3-Clause", "redistribution": "source-git-pinned"},
+    {"name": "sendspin-micro-flac", "url": "https://github.com/esphome-libs/micro-flac.git", "sha256": "", "commit": "1f105abac80a9d49b235effe9c1c9d8a0c1fcba5", "archive_url": "https://github.com/esphome-libs/micro-flac/archive/1f105abac80a9d49b235effe9c1c9d8a0c1fcba5.tar.gz", "archive_sha256": "cff087ce5c6176f8c47a5e285dec1d797f4fde84f934d3f0cabb308513fb5b7d", "kind": "source-git", "license": "Apache-2.0", "redistribution": "source-git-pinned", "submodules": [{"path": "lib/micro-ogg-demuxer", "url": "https://github.com/esphome-libs/micro-ogg-demuxer.git", "commit": "a7c095a33921fbc6126df7d7e6cdc3aeb8f9975d", "archive_url": "https://github.com/esphome-libs/micro-ogg-demuxer/archive/a7c095a33921fbc6126df7d7e6cdc3aeb8f9975d.tar.gz", "archive_sha256": "f97af2a5580ff7a2f0488edb174652b81f82ddf280a4f2f6f0de143f60919058", "license": "Apache-2.0"}]},
+    {"name": "sendspin-noise-c", "url": "https://github.com/esphome-libs/noise-c.git", "sha256": "", "commit": "e6c00142f34ce52d32ef24b9128410729c21a8fb", "archive_url": "https://github.com/esphome-libs/noise-c/archive/e6c00142f34ce52d32ef24b9128410729c21a8fb.tar.gz", "archive_sha256": "e81cd546b12a6e4c478ce1a151bae96e6a29c207b7c553447cc6f5a5a25d7ced", "kind": "source-git", "license": "MIT", "redistribution": "source-git-pinned"},
     {"name": "owner-local-connectivity-firmware", "url": "https://github.com/aslater3/LibreEcho-Platform", "sha256": "", "kind": "runtime-import-contract", "license": "device-local vendor terms", "redistribution": "generated-from-public-importer;bytes-never-uploaded"}
   ]
 }
