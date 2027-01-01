@@ -243,7 +243,8 @@ class LidarBackendTests(unittest.TestCase):
         sums.write_text(''.join(digest(out / n)[0] + '  ' + n + '\n' for n in names))
         calls = []
         validate_combined_publisher(out, tag, lambda *a, **k: calls.append(k['target']), None)
-        self.assertEqual(calls, targets)
+        # Build manifests come from Path.glob; require each target exactly once.
+        self.assertCountEqual(calls, targets)
         (out / 'libreecho-lidar-install.zip').write_bytes(b'unexpected recovery')
         with self.assertRaisesRegex(ValueError, 'extra or missing'):
             validate_combined_publisher(out, tag, lambda *a, **k: None, None)

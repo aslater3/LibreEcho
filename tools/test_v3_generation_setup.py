@@ -212,6 +212,31 @@ def answers(**overrides):
 
 
 class ProvisionParityTests(unittest.TestCase):
+    def test_dual_engine_provisioning_preserves_sensitivity_and_alexa(self) -> None:
+        for engine in installer.PROVISION_WAKE_ENGINES:
+            for sensitivity in (0, 68, 100):
+                with self.subTest(engine=engine, sensitivity=sensitivity):
+                    document = json.loads(installer.build_provision_document(
+                        answers(wake_engine=engine, wake_sensitivity=sensitivity), RELEASE, "biscuit"))
+                    self.assertEqual(document["settings"]["wake_engine"], engine)
+                    self.assertEqual(document["settings"]["wake_word"], "Alexa")
+                    self.assertEqual(document["settings"]["wake_sensitivity"], sensitivity)
+        legacy = json.loads(installer.build_provision_document(answers(), RELEASE, "biscuit"))
+        self.assertEqual(legacy["settings"]["wake_engine"], "executorch")
+
+    def test_cli_defaults_to_microwakeword_and_confirms_it(self) -> None:
+        prompts, output = [], []
+        replies = iter(["admin", "", "", "", "", "", "75", "", "", "y"])
+        def ask(prompt):
+            prompts.append(prompt)
+            return next(replies)
+        form = installer.collect_setup_answers(
+            ask=ask, ask_secret=lambda _p: "a-good-password", out=output.append)
+        self.assertEqual(form["wake_engine"], "microwakeword")
+        self.assertEqual(form["wake_sensitivity"], 75)
+        self.assertTrue(any("TFLite Micro, default" in p for p in prompts))
+        self.assertTrue(any("engine=microwakeword" in line for line in output))
+
     def test_document_matches_web_installer_contract(self) -> None:
         raw = installer.build_provision_document(answers(), RELEASE, "radar_puffin", salt="1" * 64)
         document = json.loads(raw)
@@ -222,7 +247,7 @@ class ProvisionParityTests(unittest.TestCase):
         self.assertEqual(document["admin"], {"users_line": f"admin:sha256:{'1' * 64}:{digest}"})
         self.assertEqual(document["wifi"], {"ssid": "Home", "security": "wpa2", "password": "network-pass"})
         self.assertEqual(document["settings"], {"hostname": "kitchen", "volume": 40, "wake_word": "Alexa",
-                                                "wake_sensitivity": 55, "privacy_local_only": True,
+                                                "wake_engine": "executorch", "wake_sensitivity": 55, "privacy_local_only": True,
                                                 "privacy_telemetry": False})
         self.assertNotIn(b"correct horse", raw)
 
@@ -248,6 +273,8 @@ class ProvisionParityTests(unittest.TestCase):
             "volume": [{"volume": 101}, {"volume": "40"}, {"volume": True}],
             "wake_sensitivity": [{"wake_sensitivity": -1}],
             "wake_word": [{"wake_word": "Computer"}],
+            "wake_engine": [{"wake_engine": ""}, {"wake_engine": "onnx"},
+                            {"wake_engine": None}, {"wake_engine": True}],
             "local_only": [{"local_only": None}],
         }
         self.assertEqual(installer.validate_provision(answers()), [])
@@ -258,8 +285,8 @@ class ProvisionParityTests(unittest.TestCase):
                     self.assertIn(field, fields)
 
     def test_interactive_prompts_reask_until_valid_and_never_echo_secrets(self) -> None:
-        replies = iter(["admin", "", "", "", "", "", "", "",                  # first pass: bad passwords
-                        "admin", "Home", "y", "", "50", "", "", "n", "n", "y"])
+        replies = iter(["admin", "", "", "", "", "", "", "", "",              # first pass: bad passwords
+                        "admin", "Home", "y", "", "50", "", "", "", "n", "n", "y"])
         secrets = iter(["short", "short", "a-good-password", "a-good-password", "wifi-passphrase"])
         output: list[str] = []
         form = installer.collect_setup_answers(ask=lambda _p: next(replies), ask_secret=lambda _p: next(secrets),
