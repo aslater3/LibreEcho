@@ -54,4 +54,13 @@ upload still requires companion files. Use the online updater.
 
 ## Validation
 
-Candidate validation on Echo 2nd Gen and Echo Dot 2nd Gen is pending.
+On Echo Dot 2nd Gen, the [Dev candidate](https://github.com/aslater3/LibreEcho/releases/tag/radar-puffin-build-e6103c0-787f939ed9853940-2adcfac3c18e36a3)
+passed a signed OTA upgrade from 0.14.7 through the device updater. The
+Dot booted, confirmed the update and mounted all five feature images.
+The existing button assignment was preserved. After opting in, the tester
+confirmed that holding the Action button started Bluetooth pairing.
+
+Not yet tested on hardware: Echo 2nd Gen, the upgrade from 0.14.8, a
+second reboot, Sendspin seeking and stereo sync, radio redirects, and the
+network and update error displays. The playback and error-handling changes
+were tested on the host, not with live streams on the Dot.
